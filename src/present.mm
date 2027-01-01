@@ -151,7 +151,7 @@ struct Presenter
     NSWindow *window;
     AvatarPictureView *view;
     CAMetalLayer *layer;
-    NSTextField *label;
+    NSTextField *label, *pauseLabel;
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     id<MTLRenderPipelineState> smooth, pixels;
@@ -243,6 +243,20 @@ bool Presenter::start(PS2Runtime &runtime)
     [NSLayoutConstraint activateConstraints:@[
         [label.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:10],
         [label.topAnchor constraintEqualToAnchor:view.topAnchor constant:10]]];
+
+    pauseLabel = [NSTextField labelWithString:@""];
+    pauseLabel.alignment = NSTextAlignmentCenter;
+    pauseLabel.maximumNumberOfLines = 0;
+    pauseLabel.wantsLayer = YES;
+    pauseLabel.layer.backgroundColor = CGColorCreateGenericGray(0, 0.75);
+    pauseLabel.layer.cornerRadius = 16;
+    pauseLabel.hidden = YES;
+    [view addSubview:pauseLabel];
+    pauseLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [pauseLabel.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],
+        [pauseLabel.centerYAnchor constraintEqualToAnchor:view.centerYAnchor],
+        [pauseLabel.widthAnchor constraintEqualToConstant:380]]];
 
     window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
     if (ghost)
@@ -457,8 +471,7 @@ void Presenter::step()
         if (fetch()) { changed = true; ++shown; }
         draw();
         rate();
-        if (paused) label.stringValue = @" Paused ";
-        label.hidden = !(showRate || paused);
+        label.hidden = !showRate || paused;
 
         // Full screen: put the pointer away when it has not moved for two seconds.
         const auto now = std::chrono::steady_clock::now();
@@ -498,6 +511,7 @@ bool savePresentedPicture(const std::string &file)
 {
     if (gP && gP->ghost) // what the window server really shows, for each window of the game
     {
+        usleep(300000); // let menu actions of the same moment take effect
         auto capture = reinterpret_cast<CGImageRef (*)(CGRect, uint32_t, uint32_t, uint32_t)>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
         __block NSArray<NSNumber *> *ids;
         dispatch_sync(dispatch_get_main_queue(), ^{
@@ -567,14 +581,27 @@ void avatarSetShape(int shape)
     gP->changed = true;
 }
 void avatarSetShowRate(bool on) { if (gP) gP->showRate = on; }
-void avatarSetPaused(bool paused)
+void avatarSetPaused(const char *hint)
 {
-    g_hostPaused = paused;
-    if (gP) gP->paused = paused;
+    g_hostPaused = hint != nullptr;
+    if (!gP) return;
+    gP->paused = hint != nullptr;
+    gP->pauseLabel.hidden = !hint;
+    if (!hint) return;
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = NSTextAlignmentCenter;
+    style.paragraphSpacing = 6;
+    auto text = [&](NSString *s, CGFloat size, NSFontWeight weight, CGFloat white)
+    {
+        return [[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:size weight:weight],
+            NSForegroundColorAttributeName : [NSColor colorWithWhite:white alpha:1], NSParagraphStyleAttributeName : style}];
+    };
+    NSMutableAttributedString *all = [[NSMutableAttributedString alloc] initWithAttributedString:text(@"\nPaused\n", 34, NSFontWeightBold, 1)];
+    [all appendAttributedString:text([@(hint) stringByAppendingString:@"\n"], 15, NSFontWeightRegular, 0.85)];
+    if (![gP->pauseLabel.attributedStringValue isEqualToAttributedString:all]) gP->pauseLabel.attributedStringValue = all;
 }
 bool avatarIsFullScreen(void) { return gP && (gP->window.styleMask & NSWindowStyleMaskFullScreen); }
 void avatarSetFullScreen(bool on) { if (gP && on != avatarIsFullScreen()) [gP->window toggleFullScreen:nil]; }
-bool avatarGameIsFront(void) { return gP && gP->window.isKeyWindow; }
 void avatarGetWindowSize(int *w, int *h)
 {
     const NSSize s = gP ? gP->view.bounds.size : NSZeroSize;

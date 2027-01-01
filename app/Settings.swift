@@ -53,7 +53,7 @@ struct Action: Identifiable {
     @Published var startFullScreen = false { didSet { store.set(startFullScreen, forKey: "startFullScreen") } }
     @Published var volume = 1.0 { didSet { store.set(volume, forKey: "volume"); avatarSetVolume(Float(volume)) } }
     @Published var muteAway = false { didSet { store.set(muteAway, forKey: "muteInBackground"); refresh() } }
-    @Published var pauseAway = true { didSet { store.set(pauseAway, forKey: "pauseInBackground"); refresh() } }
+    @Published var pauseAway = false { didSet { store.set(pauseAway, forKey: "pauseWhenAway"); refresh() } }
     @Published var skipLogos = false { didSet { store.set(skipLogos, forKey: "skipLogos"); avatarSetSkipLogos(skipLogos) } }
     @Published var deadZone = 0.0 { didSet { store.set(deadZone, forKey: "deadZone"); avatarSetDeadZone(Float(deadZone)) } }
     @Published var keys: [[Int32]] = []
@@ -69,14 +69,14 @@ struct Action: Identifiable {
     static let defaultButtons = (0..<16).map { avatarDefaultButton(Int32($0)) }
 
     func load() {
-        store.register(defaults: ["volume": 1.0, "pauseInBackground": true])
+        store.register(defaults: ["volume": 1.0])
         upscaling = Upscaling.allCases.first { $0.key == store.string(forKey: "upscaling") && $0.available } ?? .original
         shape = Shape.allCases.first { $0.key == store.string(forKey: "shape") } ?? .standard
         showRate = store.bool(forKey: "showRate")
         startFullScreen = store.bool(forKey: "startFullScreen")
         volume = min(max(store.double(forKey: "volume"), 0), 1)
         muteAway = store.bool(forKey: "muteInBackground")
-        pauseAway = store.bool(forKey: "pauseInBackground")
+        pauseAway = store.bool(forKey: "pauseWhenAway")
         skipLogos = store.bool(forKey: "skipLogos")
         deadZone = min(max(store.double(forKey: "deadZone"), 0), 0.5)
         // One string each, for example "87 0,83 0,…" and "1,3,…"
@@ -118,7 +118,7 @@ struct Action: Identifiable {
     }
     func resetAll() {
         upscaling = .original; shape = .standard; showRate = false; startFullScreen = false
-        volume = 1; muteAway = false; pauseAway = true; skipLogos = false
+        volume = 1; muteAway = false; pauseAway = false; skipLogos = false
         resetControls()
         setWindow(height: 720)
     }
@@ -149,9 +149,12 @@ struct Action: Identifiable {
         let name = String(cString: avatarControllerName()), text = String(cString: avatarUpscalingProblem())
         if name != controller { controller = name }
         if text != problem { problem = text }
-        let front = avatarGameIsFront() || avatarIsTest()
-        avatarSetPadEnabled(front || !NSApp.isActive)
-        avatarSetPaused(paused || (pauseAway && !front))
+        let active = NSApp.isActive || avatarIsTest(), inSettings = NSApp.isActive && SettingsWindow.shared.isKey
+        avatarSetPadEnabled(!inSettings)
+        if paused { avatarSetPaused("Press ⌘P to continue") }
+        else if inSettings { avatarSetPaused("Close the settings to continue") }
+        else if pauseAway && !active { avatarSetPaused("Click here to continue") }
+        else { avatarSetPaused(nil) }
         avatarSetMuted(muteAway && !NSApp.isActive && !avatarIsTest())
     }
 }
@@ -380,9 +383,9 @@ struct GamePage: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Pause while the game is not in front", isOn: $s.pauseAway)
+                Toggle("Pause while another app is in front", isOn: $s.pauseAway)
                 Toggle("Skip the company logos at the start", isOn: $s.skipLogos)
-            } footer: { Text("The game also pauses while this window is open. ⌘P pauses at any time.").foregroundStyle(.secondary) }
+            } footer: { Text("The game always pauses while you use this window. ⌘P pauses at any time.").foregroundStyle(.secondary) }
             Section {
                 LabeledContent("Memory cards") { Button("Show in Finder") { showSaves() } }
                 LabeledContent("All settings") {
@@ -401,6 +404,7 @@ struct GamePage: View {
 @MainActor final class SettingsWindow: NSObject, NSWindowDelegate {
     static let shared = SettingsWindow()
     private var window: NSWindow?
+    var isKey: Bool { window?.isKeyWindow ?? false }
     private var pauseItem: NSMenuItem?
 
     private static let pages: [(String, String, CGFloat, AnyView)] = [

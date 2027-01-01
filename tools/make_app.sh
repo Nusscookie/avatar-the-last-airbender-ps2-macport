@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build
-APP="Avatar The Legend of Aang.app"
+NAME="Avatar The Legend of Aang.app"
+APP="build/$NAME" # put together here and then swapped in, so a game that is still open keeps its files
 cmake -S . -B build > build/make_app.log 2>&1 && cmake --build build -j 10 >> build/make_app.log 2>&1 || { tail -30 build/make_app.log; exit 1; }
 # The icon is drawn from the game's own artwork on the disc, so it is not in the repository either.
 swiftc -O app/icon.swift -o build/mkicon
@@ -30,4 +31,5 @@ done
 codesign --force -s - "$APP"
 codesign --verify "$APP"
 build/seticon build/AppIcon.icns "$APP"
-echo "built: $PWD/$APP"
+rm -rf "$NAME"; mv "$APP" "$NAME"
+echo "built: $PWD/$NAME"

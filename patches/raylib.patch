@@ -1,5 +1,5 @@
 diff --git a/src/platforms/rcore_desktop_glfw.c b/src/platforms/rcore_desktop_glfw.c
-index baf2967..03ef9ba 100644
+index baf2967..b0817d7 100644
 --- a/src/platforms/rcore_desktop_glfw.c
 +++ b/src/platforms/rcore_desktop_glfw.c
 @@ -1298,6 +1298,7 @@ int InitPlatform(void)
@@ -10,3 +10,20 @@ index baf2967..03ef9ba 100644
  #endif
      // Initialize GLFW internal global state
      int result = glfwInit();
+@@ -1519,6 +1520,7 @@ int InitPlatform(void)
+ 
+             if (requestWindowedFullscreen) glfwSetWindowSize(platform.handle, CORE.Window.screen.width, CORE.Window.screen.height);
+         }
++        else if (monitorCount == 0 && platform.handle) { } // Mac port: all displays asleep; go on without centering
+         else
+         {
+             // The monitor for the window-manager-created window can not be determined, so it can not be centered.
+@@ -1607,7 +1609,7 @@ int InitPlatform(void)
+         int monitorY = 0;
+         int monitorWidth = 0;
+         int monitorHeight = 0;
+-        glfwGetMonitorWorkarea(monitor, &monitorX, &monitorY, &monitorWidth, &monitorHeight);
++        if (monitor) glfwGetMonitorWorkarea(monitor, &monitorX, &monitorY, &monitorWidth, &monitorHeight);
+ 
+         // Here CORE.Window.render.width/height should be used instead of CORE.Window.screen.width/height to center the window correctly when the high dpi flag is enabled.
+         int posX = monitorX + (monitorWidth - (int)CORE.Window.render.width)/2;

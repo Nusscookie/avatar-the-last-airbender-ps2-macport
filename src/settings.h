@@ -21,9 +21,8 @@ void avatarGetWindowSize(int *width, int *height);
 void avatarGetScreenSize(int *width, int *height); // the largest picture area that fits
 void avatarSetFullScreen(bool on);
 bool avatarIsFullScreen(void);
-void avatarSetPaused(bool paused);
+void avatarSetPaused(const char *hint); // shows "Paused" and how to go on; NULL lets the game run
 void avatarSetPadEnabled(bool on); // off while the settings window has the keyboard
-bool avatarGameIsFront(void);
 
 void avatarSetVolume(float volume); // 0...1
 void avatarSetMuted(bool muted);

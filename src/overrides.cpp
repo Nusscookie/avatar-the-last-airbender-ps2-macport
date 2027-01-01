@@ -3,7 +3,9 @@
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "runtime/ee_scheduler.h"
 #include <cstdio>
+#include <unordered_map>
 #include <cstring>
 
 namespace
@@ -42,12 +44,27 @@ void ttyWrite(uint8_t *ram, R5900Context *c, PS2Runtime *)
 }
 void ttyInit(uint8_t *, R5900Context *c, PS2Runtime *) { ret(c, 1); }
 void ttyRead(uint8_t *, R5900Context *c, PS2Runtime *) { ret(c, 0); }
+
+// The runtime's library functions leave the program counter alone to say "returned". The runtime understands that in a
+// direct call, but not when a timer event falls between the call and the function: the scheduler then starts the
+// function itself, and would start it again and again. So the return is made here.
+std::unordered_map<uint32_t, PS2Runtime::RecompiledFunction> gLibrary;
+void libraryCall(uint8_t *ram, R5900Context *c, PS2Runtime *rt)
+{
+    const uint32_t entry = c->pc;
+    gLibrary.find(entry)->second(ram, c, rt);
+    if (c->pc == entry && !rt->eeScheduler().unwinding()) c->pc = static_cast<uint32_t>(_mm_extract_epi32(c->r[31], 0));
+}
 } // namespace
 
 void applyAvatarOverrides(PS2Runtime &rt)
 {
     for (const Bind &b : kBinds)
-        ps2_game_overrides::bindAddressHandler(rt, b.address, b.name);
+        if (ps2_game_overrides::bindAddressHandler(rt, b.address, b.name))
+        {
+            gLibrary[b.address] = rt.lookupFunction(b.address);
+            rt.replaceFunction(b.address, libraryCall);
+        }
     rt.replaceFunction(0x105e78, ttyWrite);
     rt.replaceFunction(0x1060c0, ttyInit);
     rt.replaceFunction(0x105ff0, ttyRead);

@@ -19,8 +19,9 @@ namespace
 enum : uint32_t { Ready = 0x00, Lock = 0x04, Unlock = 0x08, Volume = 0x0c, Pan = 0x10, Pause = 0x14, OnOff = 0x18, Close = 0x1c,
                   BestSizeIn16 = 0x54, BestSizeMask = 0x58, DroppedOut = 0x5c, NoThread = 0x60, On = 0x64, Latency = 0x68,
                   Freq = 0x70, Bits = 0x74, Chans = 0x78, Vol = 0x7c, PanPos = 0x80, Paused = 0x88 };
-constexpr uint32_t kBufferBytes = 0x2000;
-uint32_t gBuffer = 0;
+// Sound passes through here. The address belongs to the console's kernel, which this port does not have. It must not
+// come from guestMalloc: that hands out memory the game's own allocator already uses.
+constexpr uint32_t gBuffer = 0x000a0000, kBufferBytes = 0x2000;
 bool gLog = std::getenv("AVATAR_SNDLOG") != nullptr;
 
 // Linear resampler state for the open track (movies are 44.1 or 48 kHz, output is 48 kHz).
@@ -110,7 +111,6 @@ GUEST_FN(Open) // (snd, freq, bits, chans)
     wr<uint32_t>(ram, s + On, 1);
     wr<uint32_t>(ram, s + BestSizeIn16, 1024);
     wr<uint32_t>(ram, s + BestSizeMask, 0xfffffffc);
-    if (!gBuffer) gBuffer = rt->guestMalloc(kBufferBytes, 64);
     soundClearPcm();
     gPhase = 0;
     gPrev[0] = gPrev[1] = 0;
@@ -121,7 +121,7 @@ GUEST_FN(Open) // (snd, freq, bits, chans)
 GUEST_FN(IsReady)
 {
     const uint32_t s = argU(c, 0);
-    retI(c, gBuffer && !rd<uint32_t>(ram, s + Paused) && rd<uint32_t>(ram, s + On) && soundQueuedPcm() < 48000 / 8);
+    retI(c, !rd<uint32_t>(ram, s + Paused) && rd<uint32_t>(ram, s + On) && soundQueuedPcm() < 48000 / 8);
 }
 
 GUEST_FN(LockBuf) // (snd, void **addr, u32 *bytes)
