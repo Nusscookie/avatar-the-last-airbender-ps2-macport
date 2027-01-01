@@ -44,15 +44,16 @@ target_precompile_headers(game_code PRIVATE
 set(VU_PROGRAMS ${CMAKE_SOURCE_DIR}/generated_vu/vu_programs.cpp)
 set_source_files_properties(${VU_PROGRAMS} PROPERTIES COMPILE_OPTIONS "-O2")
 set_source_files_properties(${CMAKE_SOURCE_DIR}/src/gs_metal.mm ${CMAKE_SOURCE_DIR}/src/app_mac.mm ${CMAKE_SOURCE_DIR}/src/present.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-# The settings window is written in Swift and linked into the game.
+# The settings and first-start windows are written in Swift and linked into the game.
 execute_process(COMMAND xcrun --show-sdk-path OUTPUT_VARIABLE SDK OUTPUT_STRIP_TRAILING_WHITESPACE)
 execute_process(COMMAND xcrun --find swiftc OUTPUT_VARIABLE SWIFTC OUTPUT_STRIP_TRAILING_WHITESPACE)
 get_filename_component(SWIFT_LIB ${SWIFTC}/../../lib/swift/macosx ABSOLUTE)
+set(SWIFT_SRC ${CMAKE_SOURCE_DIR}/app/Settings.swift ${CMAKE_SOURCE_DIR}/app/Setup.swift ${CMAKE_SOURCE_DIR}/app/IconArt.swift)
 set(SETTINGS_OBJ ${CMAKE_BINARY_DIR}/settings_window.o)
 add_custom_command(OUTPUT ${SETTINGS_OBJ}
   COMMAND ${SWIFTC} -O -wmo -parse-as-library -module-name AvatarSettings -target arm64-apple-macos${AVATAR_MACOS} -sdk ${SDK}
-          -import-objc-header ${CMAKE_SOURCE_DIR}/src/settings.h -emit-object -o ${SETTINGS_OBJ} ${CMAKE_SOURCE_DIR}/app/Settings.swift
-  DEPENDS ${CMAKE_SOURCE_DIR}/app/Settings.swift ${CMAKE_SOURCE_DIR}/src/settings.h VERBATIM)
+          -import-objc-header ${CMAKE_SOURCE_DIR}/src/settings.h -emit-object -o ${SETTINGS_OBJ} ${SWIFT_SRC}
+  DEPENDS ${SWIFT_SRC} ${CMAKE_SOURCE_DIR}/src/settings.h VERBATIM)
 set_source_files_properties(${SETTINGS_OBJ} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 add_executable(avatar_dev ${PORT_SRC} ${VU_PROGRAMS} ${SETTINGS_OBJ})
 target_link_directories(avatar_dev PRIVATE ${SDK}/usr/lib/swift ${SWIFT_LIB})

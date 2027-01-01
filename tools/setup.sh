@@ -31,3 +31,6 @@ tools/get_deps.sh
 [ -f generated_vu/vu_programs.cpp ] || { echo "translating the vector unit programs"; python3 tools/vuscan.py gamedata > build/vuscan.log; mkdir -p generated_vu; python3 tools/vugen.py > build/vugen.log; }
 echo "building the app"
 tools/make_app.sh
+# The same copy the app makes at its first start, so that it can be played at once.
+[ -f "$HOME/Library/Application Support/Avatar The Legend of Aang/Game Files/SLES_541.88" ] ||
+  AVATAR_INSTALL=gamedata "Avatar The Legend of Aang.app/Contents/MacOS/Avatar"

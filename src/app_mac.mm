@@ -1,9 +1,10 @@
 #include "app_mac.h"
 #import <AppKit/AppKit.h>
 
-void useAppIcon()
+void useAppIcon(const std::string &picture)
 {
-    NSString *path = [NSBundle.mainBundle pathForResource:@"AppIcon" ofType:@"icns"];
+    NSString *path = @(picture.c_str());
+    if (![NSFileManager.defaultManager fileExistsAtPath:path]) path = [NSBundle.mainBundle pathForResource:@"AppIcon" ofType:@"icns"];
     if (NSImage *icon = path ? [[NSImage alloc] initWithContentsOfFile:path] : nil) NSApp.applicationIconImage = icon;
 }
 

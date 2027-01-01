@@ -5,7 +5,7 @@ game's program is translated to C++ ahead of time and compiled for the Mac. The 
 movies, files and controls run on native Mac code.
 
 **This repository contains no game files, and no code or data from the disc.** You need your own disc. The setup
-script reads it and builds the app on your Mac.
+script reads it and builds the app on your Mac. The app copies the game files from the disc when you first open it.
 
 ![The settings window](docs/settings.png)
 
@@ -25,8 +25,29 @@ tools/setup.sh /Volumes/YOUR_DISC     # or: tools/setup.sh game.iso
 The script copies the disc, downloads the pinned third-party sources, translates the game and builds
 `Avatar The Legend of Aang.app` in this folder. Run it again after a failure; finished steps are skipped.
 
-The finished app, `gamedata/`, `generated/` and `generated_vu/` contain the copyrighted game. **Do not publish or share
-them.** They are listed in `.gitignore`.
+`gamedata/`, `generated/` and `generated_vu/` contain the copyrighted game. **Do not publish or share them.** They are
+listed in `.gitignore`.
+
+## First start
+
+![The first start](docs/first-start.png)
+
+The app holds no files from the disc. Without them it asks for your disc or an `.iso` image of it, checks that it is the
+right release, and copies the files to `~/Library/Application Support/Avatar The Legend of Aang/Game Files` (1.4 GB).
+After that the disc is not needed any more. `tools/setup.sh` does this copy for you. To start over, delete that folder;
+saved games are beside it in `mc0`.
+
+## Passing the app on
+
+`tools/make_app.sh release` builds an app with a neutral icon and a `.zip` of it in `build/release`, and checks that no
+file from the disc and no path of your Mac is in it. Before you give it to anybody, know that:
+
+- **The app still contains the game's program**, translated to machine code for the Mac. That is a copy of the
+  publisher's work, even without pictures, sound and levels. Sharing it needs their permission.
+- PS2Recomp is under the GPL 3, which asks for the complete source of a shared app. The translated game code is part of
+  it and cannot be given away under that licence.
+- The app is not signed by a registered developer. macOS blocks it after a download until the user allows it under
+  System Settings ▸ Privacy & Security ▸ Open Anyway.
 
 ## Playing
 
@@ -70,7 +91,7 @@ not supported.
 | `src/present.mm` | scales the finished picture to the window, including upscaling |
 | `src/fmod_native.cpp`, `src/bink_native.cpp` | sound mixer and movie back end |
 | `src/iop_native.cpp` | reads the game's files in place of the console's I/O processor |
-| `app/Settings.swift` | the settings window (SwiftUI) |
+| `app/Settings.swift`, `app/Setup.swift` | the settings window and the first start (SwiftUI) |
 | `patches/` | changes to PS2Recomp and raylib |
 
 Tests run hidden and muted: `tools/run.sh SECONDS` for a development build, `tools/app_test.sh` for the app (needs a

@@ -42,6 +42,7 @@ const char *avatarSaveFolder(void);
 bool avatarIsTest(void); // hidden automated run
 
 // Implemented in Swift.
+void avatarSetup(const char *folder); // first start: copies the game files from the disc into that folder; does not return
 void avatarSettingsStart(void); // loads and applies the saved settings, adds the menu items
 void avatarSettingsSnapshot(const char *folder); // tests: draws every page into a picture, without opening a window
 

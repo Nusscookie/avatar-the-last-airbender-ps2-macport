@@ -11,6 +11,7 @@
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>@MINOS@</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.action-games</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>The game files are copied from your disc.</string>
   <key>GCSupportsGameMode</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

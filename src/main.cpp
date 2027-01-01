@@ -11,7 +11,6 @@
 #include "present.h"
 #include "settings.h"
 #include "vu_native.h"
-#include <mach-o/dyld.h>
 #include <raylib.h>
 #include <chrono>
 #include <cstdio>
@@ -211,28 +210,34 @@ static std::unique_ptr<GSRasterBackend> makeBackend()
     return backend;
 }
 
-// Inside Avatar.app the game data is in Contents/Resources; development builds use ./gamedata.
-static fs::path findGame()
+// Memory cards and game files are in ~/Library/Application Support (AVATAR_SAVES=dir, AVATAR_FILES=dir: elsewhere, for tests).
+static fs::path userFolder()
 {
-    char exe[4096];
-    uint32_t size = sizeof exe;
-    std::error_code ec;
-    if (_NSGetExecutablePath(exe, &size) == 0)
-    {
-        const fs::path bundled = fs::weakly_canonical(exe, ec).parent_path().parent_path() / "Resources/gamedata/SLES_541.88";
-        if (fs::exists(bundled, ec)) return bundled;
-    }
-    return "gamedata/SLES_541.88";
+    const char *const home = std::getenv("HOME");
+    return fs::path(home ? home : ".") / "Library/Application Support/Avatar The Legend of Aang";
 }
 
-// Memory cards are folders in ~/Library/Application Support (AVATAR_SAVES=dir: elsewhere, for tests).
+// The files copied from the disc at the first start; development builds also use ./gamedata.
+static fs::path gameFolder()
+{
+    const char *const dir = std::getenv("AVATAR_FILES");
+    return dir ? fs::path(dir) : userFolder() / "Game Files";
+}
+static fs::path findGame()
+{
+    std::error_code ec;
+    const fs::path program = "SLES_541.88", installed = gameFolder() / program, local = fs::path("gamedata") / program;
+    if (std::getenv("AVATAR_INSTALL") || std::getenv("AVATAR_SETUPSHOT")) return {};
+    if (fs::exists(installed, ec)) return installed;
+    return !std::getenv("AVATAR_FILES") && fs::exists(local, ec) ? local : fs::path();
+}
+
 static std::string gSaveFolder;
 const char *avatarSaveFolder(void) { return gSaveFolder.c_str(); }
 static void useSaveFolder()
 {
-    const char *const dir = std::getenv("AVATAR_SAVES"), *const home = std::getenv("HOME");
-    if (!dir && !home) return;
-    const fs::path saves = dir ? fs::path(dir) : fs::path(home) / "Library/Application Support/Avatar The Legend of Aang";
+    const char *const dir = std::getenv("AVATAR_SAVES");
+    const fs::path saves = dir ? fs::path(dir) : userFolder();
     gSaveFolder = saves.string();
     std::error_code ec;
     fs::create_directories(saves / "mc0", ec);
@@ -248,11 +253,12 @@ int main(int argc, char *argv[])
     g_gsBackendFactory = makeBackend;
     if (!std::getenv("AVATAR_IOP")) g_nativeIopRpc = nativeIopRpc; // AVATAR_IOP=1 runs the original modules instead
     const fs::path elf = argc > 1 && argv[1][0] != '-' ? fs::path(argv[1]) : findGame();
+    if (elf.empty()) avatarSetup(gameFolder().c_str()); // does not return
     PS2Runtime runtime;
     gRuntime = &runtime;
     if (!runtime.initialize("Avatar: The Legend of Aang") || !runtime.loadELF(elf.string()))
         return 1;
-    useAppIcon();
+    useAppIcon((elf.parent_path() / "icon.png").string());
     useSaveFolder();
     if (!startPresenter(runtime)) return 1;
     avatarSettingsStart();
