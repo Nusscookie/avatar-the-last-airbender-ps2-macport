@@ -6,12 +6,13 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 APP="Avatar The Legend of Aang.app"
 cmake -S . -B build > build/make_app.log 2>&1 && cmake --build build -j 10 >> build/make_app.log 2>&1 || { tail -30 build/make_app.log; exit 1; }
+# The icon is drawn from the game's own artwork on the disc, so it is not in the repository either.
 swiftc -O app/icon.swift -o build/mkicon
 swiftc -O app/seticon.swift -o build/seticon
 rm -rf build/AppIcon.iconset; mkdir -p build/AppIcon.iconset
 for s in 16 32 128 256 512; do
-  build/mkicon build/AppIcon.iconset/icon_${s}x$s.png $s
-  build/mkicon build/AppIcon.iconset/icon_${s}x$s@2x.png $((s * 2))
+  build/mkicon gamedata/STATIC.RAW build/AppIcon.iconset/icon_${s}x$s.png $s
+  build/mkicon gamedata/STATIC.RAW build/AppIcon.iconset/icon_${s}x$s@2x.png $((s * 2))
 done
 iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 
