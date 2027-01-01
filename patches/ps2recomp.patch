@@ -1,0 +1,1782 @@
+diff --git a/ps2xRecomp/CMakeLists.txt b/ps2xRecomp/CMakeLists.txt
+index 857102a..1cf4943 100644
+--- a/ps2xRecomp/CMakeLists.txt
++++ b/ps2xRecomp/CMakeLists.txt
+@@ -130,7 +130,7 @@ install(DIRECTORY include/
+     DESTINATION include
+ )
+ 
+-include("${CMAKE_SOURCE_DIR}/ps2xRuntime/cmake/ReleaseMode.cmake")
++include("${PROJECT_SOURCE_DIR}/../ps2xRuntime/cmake/ReleaseMode.cmake")
+ 
+ if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+     EnableFastReleaseMode(ps2_recomp_lib)
+diff --git a/ps2xRecomp/src/lib/cop0_translator.cpp b/ps2xRecomp/src/lib/cop0_translator.cpp
+index 1823a39..c683fbb 100644
+--- a/ps2xRecomp/src/lib/cop0_translator.cpp
++++ b/ps2xRecomp/src/lib/cop0_translator.cpp
+@@ -44,7 +44,7 @@ namespace ps2recomp
+             case COP0_REG_BADVADDR:
+                 return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)ctx->cop0_badvaddr);", rt);
+             case COP0_REG_COUNT:
+-                return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)ctx->cop0_count);", rt);
++                return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)runtime->cop0Count());", rt);
+             case COP0_REG_ENTRYHI:
+                 return fmt::format("SET_GPR_S32(ctx, {}, (int32_t)ctx->cop0_entryhi);", rt);
+             case COP0_REG_COMPARE:
+diff --git a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+index aa2c32f..1918c8a 100644
+--- a/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/mmi_translation_helpers.cpp
+@@ -105,9 +105,9 @@ namespace ps2recomp
+         case MMI1_PEXTUW:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXTUW(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PADDUH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_add_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_adds_epu16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PSUBUH:
+-            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_sub_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
++            return fmt::format("SET_GPR_VEC(ctx, {}, _mm_subs_epu16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PEXTUH:
+             return fmt::format("SET_GPR_VEC(ctx, {}, PS2_PEXTUH(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", rd, rs, rt);
+         case MMI1_PADDUB:
+@@ -471,16 +471,7 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translatePMULTH(const Instruction &inst)
+     {
+-        // Parallel multiply halfword, results sum to HI/LO and rd
+-        return fmt::format("{{ __m128i prod = _mm_madd_epi16(GPR_VEC(ctx, {}), GPR_VEC(ctx, {})); \n"
+-                           "   int32_t p0 = _mm_cvtsi128_si32(prod); \n"
+-                           "   int32_t p1 = _mm_cvtsi128_si32(_mm_srli_si128(prod, 4)); \n"
+-                           "   int32_t p2 = _mm_cvtsi128_si32(_mm_srli_si128(prod, 8)); \n"
+-                           "   int32_t p3 = _mm_cvtsi128_si32(_mm_srli_si128(prod, 12)); \n"
+-                           "   int64_t result = (int64_t)p0 + (int64_t)p1 + (int64_t)p2 + (int64_t)p3; \n"
+-                           "   ctx->lo = (uint32_t)result; ctx->hi = (uint32_t)(result >> 32); \n"
+-                           "   SET_GPR_U64(ctx, {}, result); }}",
+-                           inst.rs, inst.rt, inst.rd);
++        return fmt::format("SET_GPR_VEC(ctx, {}, ps2_pmulth(ctx, GPR_VEC(ctx, {}), GPR_VEC(ctx, {})));", inst.rd, inst.rs, inst.rt);
+     }
+ 
+ 
+diff --git a/ps2xRecomp/src/lib/vu_translation_helpers.cpp b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+index 9c734d8..3cb1335 100644
+--- a/ps2xRecomp/src/lib/vu_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+@@ -70,26 +70,17 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VDIV(const Instruction &inst)
+     {
+-        uint8_t fsf = inst.vectorInfo.fsf;
+-        uint8_t ftf = inst.vectorInfo.ftf;
+-        uint8_t fs_reg = inst.rd;
+-        uint8_t ft_reg = inst.rt;
+-
+-        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = (ft != 0.0f) ? (fs / ft) : 0.0f; }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
++        return fmt::format("ctx->vu0_q = ps2_vu_div(PS2_VU_FIELD(ctx->vu0_vf[{}], {}), PS2_VU_FIELD(ctx->vu0_vf[{}], {}));", inst.rd, inst.vectorInfo.fsf, inst.rt, inst.vectorInfo.ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQRT(const Instruction &inst)
+     {
+-        uint8_t ftf = inst.vectorInfo.ftf;
+-        uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = sqrtf(std::max(0.0f, ft)); }}", ft_reg, ft_reg, ftf);
++        return fmt::format("ctx->vu0_q = sqrtf(fabsf(PS2_VU_FIELD(ctx->vu0_vf[{}], {})));", inst.rt, inst.vectorInfo.ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VRSQRT(const Instruction &inst)
+     {
+-        uint8_t ftf = inst.vectorInfo.ftf;
+-        uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = (ft > 0.0f) ? (1.0f / sqrtf(ft)) : 0.0f; }}", ft_reg, ft_reg, ftf);
++        return fmt::format("ctx->vu0_q = ps2_vu_div(PS2_VU_FIELD(ctx->vu0_vf[{}], {}), sqrtf(fabsf(PS2_VU_FIELD(ctx->vu0_vf[{}], {}))));", inst.rd, inst.vectorInfo.fsf, inst.rt, inst.vectorInfo.ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
+@@ -180,20 +171,8 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VRNEXT(const Instruction &inst)
+     {
+-        return fmt::format(
+-            "{{\n"
+-            "    uint32_t r_vals[4];\n"
+-            "    _mm_storeu_si128((__m128i*)r_vals, _mm_castps_si128(ctx->vu0_r));\n"
+-            "\n"
+-            "    // Simple LFSR-based random number generation (PS2-like behavior)\n"
+-            "    uint32_t feedback = r_vals[0] ^ (r_vals[0] << 13) ^ (r_vals[1] >> 19) ^ (r_vals[2] << 7);\n"
+-            "    r_vals[0] = r_vals[1];\n"
+-            "    r_vals[1] = r_vals[2];\n"
+-            "    r_vals[2] = r_vals[3];\n"
+-            "    r_vals[3] = feedback;\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(_mm_loadu_si128((__m128i*)r_vals));\n"
+-            "}}");
++        const uint8_t dest_mask = inst.vectorInfo.vectorField;
++        return fmt::format("ctx->vu0_r = ps2_vu_rnext(ctx->vu0_r); ctx->vu0_vf[{0}] = _mm_blendv_ps(ctx->vu0_vf[{0}], ctx->vu0_r, _mm_castsi128_ps(_mm_set_epi32({1}, {2}, {3}, {4})));", inst.rt, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMADD_Field(const Instruction &inst)
+@@ -768,66 +747,34 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VLQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128 res = _mm_castsi128_ps(READ128(addr)); "
+-                           "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+-                           "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); "
+-                           "ctx->vi[{}] = (ctx->vi[{}] + 1) & 0x3FF; }}",
+-                           vis,
+-                           (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0,
+-                           inst.rt, inst.rt,
+-                           vis, vis);
++        const int vis = inst.rd;
++        const uint8_t dest_mask = inst.vectorInfo.vectorField;
++        // VU0 data memory, not EE RAM.
++        return fmt::format("{{ uint8_t *vu0mem = runtime->memory().getVU0Data() + ((ctx->vi[{1}] & 0xFFu) << 4); ctx->vu0_vf[{0}] = _mm_blendv_ps(ctx->vu0_vf[{0}], _mm_loadu_ps(reinterpret_cast<const float *>(vu0mem)), _mm_castsi128_ps(_mm_set_epi32({2}, {3}, {4}, {5}))); ctx->vi[{1}] = static_cast<uint16_t>(ctx->vi[{1}] + 1); }}", inst.rt, vis, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQI(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128i old_val = READ128(addr); "
+-                           "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(old_val), ctx->vu0_vf[{}], _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))); "
+-                           "WRITE128(addr, _mm_castps_si128(res)); "
+-                           "ctx->vi[{}] = (ctx->vi[{}] + 1) & 0x3FF; }}",
+-                           vis,
+-                           inst.rt,
+-                           (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0,
+-                           vis, vis);
++        const int vis = inst.rd;
++        const uint8_t dest_mask = inst.vectorInfo.vectorField;
++        // VU0 data memory, not EE RAM.
++        return fmt::format("{{ uint8_t *vu0mem = runtime->memory().getVU0Data() + ((ctx->vi[{1}] & 0xFFu) << 4); _mm_storeu_ps(reinterpret_cast<float *>(vu0mem), _mm_blendv_ps(_mm_loadu_ps(reinterpret_cast<const float *>(vu0mem)), ctx->vu0_vf[{0}], _mm_castsi128_ps(_mm_set_epi32({2}, {3}, {4}, {5})))); ctx->vi[{1}] = static_cast<uint16_t>(ctx->vi[{1}] + 1); }}", inst.rt, vis, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
+     }
+ 
+     std::string CodeGenerator::translateVU_VLQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+-                           "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128 res = _mm_castsi128_ps(READ128(addr)); "
+-                           "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+-                           "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
+-                           vis, vis,
+-                           vis,
+-                           (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0,
+-                           inst.rt, inst.rt);
++        const int vis = inst.rd;
++        const uint8_t dest_mask = inst.vectorInfo.vectorField;
++        // VU0 data memory, not EE RAM.
++        return fmt::format("{{ ctx->vi[{1}] = static_cast<uint16_t>(ctx->vi[{1}] - 1); uint8_t *vu0mem = runtime->memory().getVU0Data() + ((ctx->vi[{1}] & 0xFFu) << 4); ctx->vu0_vf[{0}] = _mm_blendv_ps(ctx->vu0_vf[{0}], _mm_loadu_ps(reinterpret_cast<const float *>(vu0mem)), _mm_castsi128_ps(_mm_set_epi32({2}, {3}, {4}, {5}))); }}", inst.rt, vis, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQD(const Instruction &inst)
+     {
+-        uint8_t vis = inst.rd;
+-        uint8_t dest_mask = inst.vectorInfo.vectorField;
+-        return fmt::format("{{ ctx->vi[{}] = (ctx->vi[{}] - 1) & 0x3FF; "
+-                           "uint32_t addr = ((uint32_t)(ctx->vi[{}] & 0x3FF)) << 4; "
+-                           "__m128i old_val = READ128(addr); "
+-                           "__m128 res = _mm_blendv_ps(_mm_castsi128_ps(old_val), ctx->vu0_vf[{}], _mm_castsi128_ps(_mm_set_epi32({}, {}, {}, {}))); "
+-                           "WRITE128(addr, _mm_castps_si128(res)); }}",
+-                           vis, vis,
+-                           vis,
+-                           inst.rt,
+-                           (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0,
+-                           (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
++        const int vis = inst.rd;
++        const uint8_t dest_mask = inst.vectorInfo.vectorField;
++        // VU0 data memory, not EE RAM.
++        return fmt::format("{{ ctx->vi[{1}] = static_cast<uint16_t>(ctx->vi[{1}] - 1); uint8_t *vu0mem = runtime->memory().getVU0Data() + ((ctx->vi[{1}] & 0xFFu) << 4); _mm_storeu_ps(reinterpret_cast<float *>(vu0mem), _mm_blendv_ps(_mm_loadu_ps(reinterpret_cast<const float *>(vu0mem)), ctx->vu0_vf[{0}], _mm_castsi128_ps(_mm_set_epi32({2}, {3}, {4}, {5})))); }}", inst.rt, vis, (dest_mask & 0x1) ? -1 : 0, (dest_mask & 0x2) ? -1 : 0, (dest_mask & 0x4) ? -1 : 0, (dest_mask & 0x8) ? -1 : 0);
+     }
+ 
+     std::string CodeGenerator::translateVU_VRGET(const Instruction &inst)
+@@ -839,49 +786,12 @@ namespace ps2recomp
+ 
+     std::string CodeGenerator::translateVU_VRINIT(const Instruction &inst)
+     {
+-        uint8_t fs_reg = inst.rd;
+-        uint8_t fsf = inst.vectorInfo.fsf;
+-
+-        return fmt::format(
+-            "{{\n"
+-            "    float src = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{})));\n"
+-            "    uint32_t seed; std::memcpy(&seed, &src, sizeof(seed));\n"
+-            "\n"
+-            "    // PS2 uses a specific LFSR initialization pattern\n"
+-            "    if (seed == 0) seed = 1;\n"
+-            "\n"
+-            "    uint32_t r0 = seed;\n"
+-            "    uint32_t r1 = seed * 0x41C64E6D + 0x3039;\n"
+-            "    uint32_t r2 = r1 * 0x41C64E6D + 0x3039;\n"
+-            "    uint32_t r3 = r2 * 0x41C64E6D + 0x3039;\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(_mm_set_epi32(r3, r2, r1, r0));\n"
+-            "}}",
+-            fs_reg, fs_reg, fsf);
++        return fmt::format("ctx->vu0_r = ps2_vu_rset(std::bit_cast<uint32_t>(PS2_VU_FIELD(ctx->vu0_vf[{}], {})));", inst.rd, inst.vectorInfo.fsf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VRXOR(const Instruction &inst)
+     {
+-        uint8_t fs_reg = inst.rd;
+-        uint8_t fsf = inst.vectorInfo.fsf;
+-
+-        return fmt::format(
+-            "{{\n"
+-            "    float src = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{})));\n"
+-            "    uint32_t src_bits; std::memcpy(&src_bits, &src, sizeof(src_bits));\n"
+-            "    __m128i r_current = _mm_castps_si128(ctx->vu0_r);\n"
+-            "    __m128i fs_data = _mm_set1_epi32((int)src_bits);\n"
+-            "\n"
+-            "    // XOR the current random value with the data from the VU vector register\n"
+-            "    __m128i xored = _mm_xor_si128(r_current, fs_data);\n"
+-            "\n"
+-            "    // Apply a simple mixing function similar to PS2's LFSR\n"
+-            "    __m128i mixed = _mm_xor_si128(xored, _mm_slli_epi32(xored, 7));\n"
+-            "    mixed = _mm_xor_si128(mixed, _mm_srli_epi32(mixed, 9));\n"
+-            "\n"
+-            "    ctx->vu0_r = _mm_castsi128_ps(mixed);\n"
+-            "}}",
+-            fs_reg, fs_reg, fsf);
++        return fmt::format("ctx->vu0_r = ps2_vu_rset(ps2_vu_rbits(ctx->vu0_r) ^ std::bit_cast<uint32_t>(PS2_VU_FIELD(ctx->vu0_vf[{}], {})));", inst.rd, inst.vectorInfo.fsf);
+     }
+ 
+ }
+diff --git a/ps2xRuntime/include/ps2_runtime.h b/ps2xRuntime/include/ps2_runtime.h
+index 06d1dc1..9f0eaaa 100644
+--- a/ps2xRuntime/include/ps2_runtime.h
++++ b/ps2xRuntime/include/ps2_runtime.h
+@@ -269,6 +269,14 @@ inline void ps2TraceGuestRangeWrite(uint8_t *rdram,
+     // TODO we dont need this anymore so on next release it will be deleted
+ }
+ 
++// Set by the port: answers remote calls to the I/O processor. IOP modules are then only registered, never run.
++using NativeIopRpc = bool (*)(uint8_t *ram, uint32_t server, uint32_t function, uint32_t send, uint32_t receive, uint32_t receiveSize);
++extern NativeIopRpc g_nativeIopRpc;
++// Set by the port: shows the finished picture itself instead of the built-in OpenGL blit (called on the main thread).
++extern void (*g_hostPresenter)();
++// While set, the console stands still at its next vertical blank.
++extern std::atomic<bool> g_hostPaused;
++
+ class PS2Runtime
+ {
+ public:
+@@ -389,6 +397,8 @@ public:
+     void excludeAsyncCallbackStackRange(uint32_t base, uint32_t end);
+ 
+     void drainCompletedDmacHandlers(uint8_t *rdram);
++    // COP0 Count: one tick per EE cycle.
++    uint32_t cop0Count() const;
+ 
+     void requestStop();
+     bool isStopRequested() const;
+diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
+index 9d859db..336a9d7 100644
+--- a/ps2xRuntime/include/ps2_runtime_macros.h
++++ b/ps2xRuntime/include/ps2_runtime_macros.h
+@@ -834,8 +834,43 @@ inline __m128i ps2_ppacb(__m128i rs, __m128i rt)
+ #define PS2_PPACB(a, b) ps2_ppacb((__m128i)(a), (__m128i)(b))
+ 
+ // Packed Interleave (PINT)
+-#define PS2_PINTH(a, b) _mm_unpacklo_epi16(_mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(3, 2, 1, 0)), _mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(3, 2, 1, 0)))
+-#define PS2_PINTEH(a, b) _mm_unpackhi_epi16(_mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(3, 2, 1, 0)), _mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(3, 2, 1, 0)))
++// PINTH: rt halfwords 0-3 interleaved with rs halfwords 4-7. PINTEH: even halfwords of both.
++#define PS2_PINTH(a, b) _mm_unpacklo_epi16((__m128i)(b), _mm_srli_si128((__m128i)(a), 8))
++#define PS2_PINTEH(a, b) _mm_or_si128(_mm_and_si128((__m128i)(b), _mm_set1_epi32(0xFFFF)), _mm_slli_epi32((__m128i)(a), 16))
++
++// PMULTH: eight signed 16x16 products. LO holds 0,1,4,5, HI holds 2,3,6,7, rd gets 0,2,4,6.
++template <typename Ctx>
++inline __m128i ps2_pmulth(Ctx *ctx, __m128i rs, __m128i rt)
++{
++    alignas(16) int16_t a[8], b[8];
++    _mm_store_si128(reinterpret_cast<__m128i *>(a), rs);
++    _mm_store_si128(reinterpret_cast<__m128i *>(b), rt);
++    uint32_t p[8];
++    for (int i = 0; i < 8; ++i)
++        p[i] = static_cast<uint32_t>(static_cast<int32_t>(a[i]) * b[i]);
++    ctx->lo = (static_cast<uint64_t>(p[1]) << 32) | p[0];
++    ctx->hi = (static_cast<uint64_t>(p[3]) << 32) | p[2];
++    ctx->lo1 = (static_cast<uint64_t>(p[5]) << 32) | p[4];
++    ctx->hi1 = (static_cast<uint64_t>(p[7]) << 32) | p[6];
++    return _mm_set_epi32(static_cast<int>(p[6]), static_cast<int>(p[4]), static_cast<int>(p[2]), static_cast<int>(p[0]));
++}
++
++// VU0 macro-mode helpers
++#define PS2_VU_FIELD(v, f) _mm_cvtss_f32(_mm_shuffle_ps((v), (v), _MM_SHUFFLE(f, f, f, f)))
++inline float ps2_vu_div(float fs, float ft)
++{
++    if (ft == 0.0f) // the VU returns the largest value with the sign of the quotient
++        return std::signbit(fs) != std::signbit(ft) ? -3.40282347e+38f : 3.40282347e+38f;
++    return ps2_fdiv(fs, ft);
++}
++// The R register: 23 random bits behind the exponent of 1.0, so it reads as 1.0 <= R < 2.0.
++inline uint32_t ps2_vu_rbits(__m128 r) { return static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_castps_si128(r))); }
++inline __m128 ps2_vu_rset(uint32_t bits) { return _mm_castsi128_ps(_mm_set1_epi32(static_cast<int>(0x3F800000u | (bits & 0x7FFFFFu)))); }
++inline __m128 ps2_vu_rnext(__m128 r)
++{
++    const uint32_t v = ps2_vu_rbits(r);
++    return ps2_vu_rset((v << 1) ^ (((v >> 4) ^ (v >> 22)) & 1u));
++}
+ 
+ // Packed Multiply-Add (PMADD)
+ #define PS2_PMADDW(a, b) _mm_add_epi32(_mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(1, 0, 3, 2)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(1, 0, 3, 2))), _mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(3, 2, 1, 0)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(3, 2, 1, 0))))
+@@ -989,7 +1024,12 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
+ #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
+ #define FPU_CVT_S_W(a) ps2_cvt_s_w((int32_t)(a))
+ #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
+-#define FPU_CVT_W_S(a) ((int32_t)nearbyintf((float)(a)))
++// The EE FPU always truncates and clamps, whatever FCR31 says.
++inline int32_t ps2_cvt_w_s(float v)
++{
++    return std::fabs(v) < 2147483648.0f ? static_cast<int32_t>(v) : (std::signbit(v) ? INT32_MIN : INT32_MAX);
++}
++#define FPU_CVT_W_S(a) ps2_cvt_w_s((float)(a))
+ #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
+ #define FPU_C_F_S(a, b) (0)
+ #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
+index cfacd16..42af56d 100644
+--- a/ps2xRuntime/include/runtime/ee_scheduler.h
++++ b/ps2xRuntime/include/runtime/ee_scheduler.h
+@@ -4,6 +4,7 @@
+ 
+ #include <array>
+ #include <atomic>
++#include <csetjmp>
+ #include <chrono>
+ #include <condition_variable>
+ #include <cstdint>
+@@ -18,6 +19,19 @@
+ 
+ // This exception is the EE equivalent of a longjmp to the dispatcher.  It is
+ // not an error and must only be caught at EeScheduler::run().
++// Unwinds from a guest thread back to EeScheduler::run(). Inside the plain
++// thread/semaphore syscalls no frame on the way owns C++ objects, so a longjmp
++// replaces the (very slow) exception. Everywhere else the exception is thrown.
++struct EeFastTransfer
++{
++    jmp_buf target;
++    bool targetValid = false;
++    bool allowed = false;
++};
++inline thread_local EeFastTransfer t_eeFastTransfer;
++
++inline std::atomic<uint32_t> g_eeVBlankPeriodUs{16667u};
++
+ struct EeDispatcherTransfer final
+ {
+ };
+@@ -282,7 +296,14 @@ public:
+     void run();
+     void requestStop();
+     void postEvent(EeEvent event);
+-    [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept;
++    [[nodiscard]] bool checkpointDue(uint32_t cycles = kGeneratedCheckpointCycles) noexcept
++    {
++        m_unwinding = checkpointRequired(cycles);
++        return m_unwinding;
++    }
++    // True while generated code is returning to the scheduler because checkpointDue() asked it to. The guest pc is then a
++    // resume point, even where it happens to equal the entry of a function being called (recursion).
++    [[nodiscard]] bool unwinding() const noexcept { return m_unwinding; }
+     // Advances EE time and runs the IOP up to it immediately.
+     void accountCycles(uint32_t cycles) noexcept;
+     [[nodiscard]] bool isExecutingGuest() const noexcept;
+@@ -321,6 +342,7 @@ public:
+     int setAlarm(uint16_t ticks, uint32_t handler, uint32_t argument, uint32_t gp, uint32_t sp);
+     int cancelAlarm(int id);
+     void queueInvocation(GuestInvocation invocation);
++    [[nodiscard]] uint64_t eeCycle() const noexcept { return m_eeCycle; }
+     [[noreturn]] void invokeCurrent(GuestInvocation invocation);
+     [[noreturn]] void invokeCurrentSequence(std::vector<GuestInvocation> invocations);
+     [[nodiscard]] bool hasInvocation(GuestInvocationKind kind, uint64_t tag) const;
+@@ -364,6 +386,7 @@ public:
+ 
+     [[nodiscard]] EeKernelSnapshot snapshot() const;
+     void publishSnapshot();
++    uint32_t m_snapshotThrottle = 0u;
+ 
+ private:
+     struct ScheduledEvent
+@@ -440,6 +463,8 @@ private:
+     std::atomic<bool> m_guestExecuting{false};
+     std::atomic<bool> m_stopRequested{false};
+     std::atomic<bool> m_checkpointPending{false};
++    bool m_unwinding = false;
++    [[nodiscard]] bool checkpointRequired(uint32_t cycles) noexcept;
+     uint32_t m_debugPublishCountdown = 0u;
+ 
+     mutable std::mutex m_eventMutex;
+diff --git a/ps2xRuntime/include/runtime/gs/gs_backend.h b/ps2xRuntime/include/runtime/gs/gs_backend.h
+index 3f00d01..e74583e 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_backend.h
+@@ -3,8 +3,11 @@
+ #include "runtime/gs/gs_types.h"
+ 
+ #include <cstdint>
++#include <memory>
+ #include <vector>
+ 
++struct GSRegisters;
++
+ class GSRasterBackend
+ {
+ public:
+@@ -14,6 +17,14 @@ public:
+     virtual void Reset() = 0;
+ 
+     virtual void Submit(const GSPrimitiveBatch &batch) = 0;
++    // The frontend reuses one batch; stateChanged is false when batch.state equals the previous call's.
++    virtual void SubmitCached(const GSPrimitiveBatch &batch, bool stateChanged)
++    {
++        (void)stateChanged;
++        Submit(batch);
++    }
++    // Registers polled at each command to capture the displayed frame at every vblank in stream order.
++    virtual void SetDisplayRegisters(const GSRegisters *registers) { (void)registers; }
+     virtual void LoadClut(const GSTex0Reg &tex0, const GSTexClutReg &texclut) = 0;
+ 
+     virtual void BeginTransfer(const GSTransferCommand &command) = 0;
+@@ -32,3 +43,6 @@ public:
+     virtual void SnapshotVram(std::vector<uint8_t> &out) const = 0;
+     virtual GSTransferSnapshot GetTransferSnapshot() const = 0;
+ };
++
++// When set, PS2Runtime::run() installs this backend instead of the CPU one (src/main.cpp).
++extern std::unique_ptr<GSRasterBackend> (*g_gsBackendFactory)();
+diff --git a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+index f7274a9..678b0b1 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_cpu_backend.h
+@@ -35,7 +35,7 @@ public:
+     // The guest's privileged GS registers. While the GS thread lags behind the EE, DISPFB already names a
+     // buffer it is still clearing or drawing; local memory and the display registers are captured in
+     // stream order at each vblank so presentation shows a frame the guest had finished.
+-    void SetDisplayRegisters(const GSRegisters *regs);
++    void SetDisplayRegisters(const GSRegisters *regs) override;
+ 
+     void Initialize(uint8_t *vram, uint32_t vramSize) override;
+     void Reset() override;
+diff --git a/ps2xRuntime/include/runtime/gs/gs_frontend.h b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+index 4c3f641..f4c0c65 100644
+--- a/ps2xRuntime/include/runtime/gs/gs_frontend.h
++++ b/ps2xRuntime/include/runtime/gs/gs_frontend.h
+@@ -170,7 +170,7 @@ private:
+ 
+     void processImageData(const uint8_t *data, uint32_t sizeBytes);
+     bool tryProcessNativeImageUploadPacket(const uint8_t *data, uint32_t sizeBytes);
+-    GSPrimitiveBatch buildDrawBatch(int vertexCount) const;
++    void fillDrawState(GSDrawState &state) const;
+     void updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch);
+     GSPresentationRequest buildPresentationRequestUnlocked() const;
+ 
+@@ -242,6 +242,8 @@ private:
+     bool m_debugHistoryPaused = true;
+ 
+     std::unique_ptr<GSRasterBackend> m_backend;
++    GSPrimitiveBatch m_batch{};
++    bool m_batchDirty = true;
+ };
+ 
+ #endif
+diff --git a/ps2xRuntime/include/runtime/ps2_memory.h b/ps2xRuntime/include/runtime/ps2_memory.h
+index 09f3d9c..87695c5 100644
+--- a/ps2xRuntime/include/runtime/ps2_memory.h
++++ b/ps2xRuntime/include/runtime/ps2_memory.h
+@@ -5,6 +5,7 @@
+ #include <cstdint>
+ #include <array>
+ #include <functional>
++#include <string>
+ #include <vector>
+ #include <unordered_map>
+ #include <atomic>
+@@ -226,6 +227,16 @@ static_assert(sizeof(GSRegisters) == (20u * sizeof(uint64_t)), "GSRegisters layo
+ static_assert(alignof(GSRegisters) == alignof(uint64_t), "GSRegisters alignment must remain 64-bit");
+ static_assert(std::atomic<uint64_t>::is_always_lock_free, "GS CSR atomic must be lock-free on all supported targets");
+ 
++// GS SIGNAL/FINISH events waiting to be delivered as INTC cause 0.
++// signalBacklog counts SIGNALs that arrived while CSR.SIGNAL was still set; the
++// real GS halts there, so each one is re-raised once software clears the bit.
++struct GSIrqState
++{
++    std::atomic<uint32_t> events{0}; // bit0 SIGNAL, bit1 FINISH
++    std::atomic<uint32_t> signalBacklog{0};
++};
++inline GSIrqState g_gsIrqState;
++
+ // PS2 VIF (VPU Interface) registers
+ struct VIFRegisters
+ {
+@@ -357,6 +368,10 @@ public:
+     void processVIF1Data(const uint8_t *data, uint32_t sizeBytes);
+     void processPendingTransfers();
+     std::vector<uint32_t> consumeCompletedDmacCauses();
++    // Bit mask of INTC causes raised by the GS (bit 0) and VIF1 (bit 5).
++    uint32_t consumePendingIntcCauses();
++    void resumeVif1AfterStall();
++    std::string vif1DebugState() const;
+ 
+     int pollDmaRegisters();
+ 
+@@ -420,6 +435,13 @@ public:
+     uint8_t *m_vu1Data = nullptr;
+     bool m_path3Masked = false;
+     uint32_t m_vif1PendingPath2ImageQwc = 0u;
++    // VIFcode interrupt bit: the rest of the stream is parked until FBRST.STC.
++    bool m_vif1Stalled = false;
++    bool m_vif1DmaHeld = false;
++    bool m_vif1IrqPending = false;
++    std::vector<uint8_t> m_vif1Held;
++    uint32_t m_vif1History[32]{};
++    uint32_t m_vif1HistoryPos = 0;
+     bool m_vif1PendingPath2DirectHl = false;
+     std::vector<std::vector<uint8_t>> m_path3MaskedFifo;
+ 
+diff --git a/ps2xRuntime/include/runtime/ps2_pad.h b/ps2xRuntime/include/runtime/ps2_pad.h
+index 7755fe6..8319aa7 100644
+--- a/ps2xRuntime/include/runtime/ps2_pad.h
++++ b/ps2xRuntime/include/runtime/ps2_pad.h
+@@ -4,6 +4,27 @@
+ #include <cstddef>
+ #include <cstdint>
+ 
++#include <atomic>
++
++// Keyboard keys and controller buttons (raylib numbers, 0 = none) for each action, in this order:
++// up, down, left, right, cross, circle, square, triangle, L1, R1, L2, R2, start, select, L3, R3,
++// left stick up, down, left, right, right stick up, down, left, right (keys only). Keys are positions on a US keyboard.
++struct HostPadMap
++{
++    std::atomic<int> keys[24][2] = {
++        {265, 0}, {264, 0}, {263, 0}, {262, 0},     // arrows
++        {75, 32}, {76, 0}, {74, 0}, {73, 0},        // K or space, L, J, I
++        {81, 0}, {69, 0}, {49, 0}, {51, 0},         // Q, E, 1, 3
++        {257, 256}, {258, 0}, {0, 0}, {0, 0},       // return or escape, tab
++        {87, 0}, {83, 0}, {65, 0}, {68, 0},         // W, S, A, D
++        {0, 0}, {0, 0}, {0, 0}, {0, 0}};
++    std::atomic<int> buttons[16] = {1, 3, 4, 2, 7, 6, 8, 5, 9, 11, 10, 12, 15, 13, 16, 17};
++    std::atomic<float> deadZone{0.0f};
++    std::atomic<bool> enabled{true};
++};
++extern HostPadMap g_hostPadMap;
++extern const HostPadMap g_defaultHostPadMap;
++
+ class PSPadBackend
+ {
+ public:
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
+index 67c8184..d52d9dd 100644
+--- a/ps2xRuntime/include/runtime/ps2_vu1.h
++++ b/ps2xRuntime/include/runtime/ps2_vu1.h
+@@ -3,6 +3,8 @@
+ 
+ #include <array>
+ #include <cstdint>
++#include <functional>
++#include <vector>
+ 
+ class GS;
+ class PS2Memory;
+@@ -35,6 +37,14 @@ struct VU1State
+     uint32_t branchDelay;
+ };
+ 
++class VU1Interpreter;
++// Native replacement for microprogram execution; returns false to let the interpreter run. The state holds the start pc,
++// TOP and ITOP. `interpret` runs the interpreter from the current state (used as a reference in check mode).
++using VuHook = bool (*)(VU1Interpreter &vu, int unit, uint8_t *code, uint32_t codeSize, uint8_t *data, uint32_t dataSize, GS &gs,
++                        PS2Memory *memory, const std::function<void()> &interpret);
++inline VuHook g_vuHook = nullptr;
++uint32_t vuPacketBytes(const uint8_t *packet, uint32_t limit);
++
+ class VU1Interpreter
+ {
+ public:
+@@ -61,6 +71,7 @@ public:
+ 
+     VU1State &state() { return m_state; }
+     const VU1State &state() const { return m_state; }
++    void setKickCapture(std::vector<uint8_t> *capture) { m_kickCapture = capture; }
+ 
+ private:
+     enum Pipeline : uint8_t
+@@ -200,6 +211,7 @@ private:
+     static constexpr uint32_t kMaxPendingAccWrites = 8u;
+     static constexpr uint32_t kMaxDecodedPairs = 0x4000u / 8u;
+ 
++    std::vector<uint8_t> *m_kickCapture = nullptr;
+     Unit m_unit;
+     VU1State m_state;
+     std::array<DecodedInstructionPair, kMaxDecodedPairs> m_decodedCodeCache{};
+diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+index bb22474..3f91242 100644
+--- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
++++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "runtime/ee_scheduler.h"
+ 
+ #include "ps2_log.h"
+@@ -12,6 +13,13 @@
+ 
+ namespace
+ {
++    [[noreturn]] void leaveGuest()
++    {
++        if (t_eeFastTransfer.targetValid && t_eeFastTransfer.allowed)
++            _longjmp(t_eeFastTransfer.target, 1);
++        throw EeDispatcherTransfer{};
++    }
++
+     constexpr int KE_OK = 0;
+     constexpr int KE_ERROR = -1;
+     constexpr int KE_ILLEGAL_PRIORITY = -403;
+@@ -32,8 +40,15 @@ namespace
+     constexpr uint32_t WEF_OR = 0x01u;
+     constexpr uint32_t WEF_CLEAR = 0x10u;
+     constexpr uint32_t WEF_CLEAR_ALL = 0x20u;
+-    constexpr auto kVBlankPeriod = std::chrono::microseconds(16667);
+-    constexpr auto kVBlankDuration = std::chrono::microseconds(500);
++    // 16667 us for NTSC, 20000 us once the game selects PAL through SetGsCrt.
++// Tests run the game faster than real time with AVATAR_SPEED=N.
++    uint64_t hostSpeed()
++    {
++        static const uint64_t speed = std::getenv("AVATAR_SPEED") ? std::max(1, std::atoi(std::getenv("AVATAR_SPEED"))) : 1;
++        return speed;
++    }
++#define kVBlankPeriod (std::chrono::microseconds(g_eeVBlankPeriodUs.load(std::memory_order_relaxed) / hostSpeed()))
++#define kVBlankDuration (std::chrono::microseconds(500 / hostSpeed()))
+     constexpr uint64_t kAlarmTickMicroseconds = 64u;
+     constexpr uint32_t kDebugPublishDispatchInterval = 4096u;
+ 
+@@ -48,10 +63,10 @@ namespace
+         const uint64_t wholeSeconds = cycles / EeScheduler::kEeClockHz;
+         const uint64_t remainingCycles = cycles % EeScheduler::kEeClockHz;
+         const uint64_t remainingNanoseconds = (remainingCycles * kNanosecondsPerSecond + EeScheduler::kEeClockHz - 1u) / EeScheduler::kEeClockHz;
+-        return std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds);
++        return (std::chrono::seconds(wholeSeconds) + std::chrono::nanoseconds(remainingNanoseconds)) / hostSpeed();
+     }
+ 
+-    constexpr uint64_t kVBlankPeriodCycles = microsecondsToEeCycles(16667u);
++    #define kVBlankPeriodCycles (microsecondsToEeCycles(g_eeVBlankPeriodUs.load(std::memory_order_relaxed)))
+     constexpr uint64_t kVBlankDurationCycles = microsecondsToEeCycles(500u);
+     constexpr uint64_t kAlarmTickCycles = microsecondsToEeCycles(kAlarmTickMicroseconds);
+ 
+@@ -303,12 +318,20 @@ void EeScheduler::run()
+         {
+             m_insideInterrupt = !running->invocations.empty() && running->invocations.back().kind == GuestInvocationKind::Interrupt;
+             m_guestExecuting.store(true, std::memory_order_release);
+-            function(m_rdram, &context, &m_runtime);
++            if (_setjmp(t_eeFastTransfer.target) == 0)
++            {
++                t_eeFastTransfer.targetValid = true;
++                function(m_rdram, &context, &m_runtime);
++            }
++            t_eeFastTransfer.targetValid = false;
++            t_eeFastTransfer.allowed = false;
+             m_guestExecuting.store(false, std::memory_order_release);
+             m_insideInterrupt = false;
+         }
+         catch (const EeDispatcherTransfer &)
+         {
++            t_eeFastTransfer.targetValid = false;
++            t_eeFastTransfer.allowed = false;
+             m_guestExecuting.store(false, std::memory_order_release);
+             m_insideInterrupt = false;
+         }
+@@ -361,7 +384,7 @@ void EeScheduler::postEvent(EeEvent event)
+     m_eventCv.notify_one();
+ }
+ 
+-bool EeScheduler::checkpointDue(uint32_t cycles) noexcept
++bool EeScheduler::checkpointRequired(uint32_t cycles) noexcept
+ {
+     advanceGuestCycles(cycles);
+     if (m_iopPendingEeCycles >= kIopBatchEeCycles)
+@@ -554,7 +577,7 @@ int EeScheduler::startThread(int id, uint32_t arg, const R5900Context &caller, b
+         m_runtime.guestFree(ownedStack);
+     }
+     publishSnapshot();
+-    throw EeDispatcherTransfer{};
++    leaveGuest();
+ }
+ 
+ int EeScheduler::terminateThread(int id, uint32_t &ownedStack, bool interruptSafe)
+@@ -844,7 +867,7 @@ void EeScheduler::transferIfRequested(bool interruptSafe)
+     m_rescheduleRequested = false;
+     m_timeSliceExpired = false;
+     publishSnapshot();
+-    throw EeDispatcherTransfer{};
++    leaveGuest();
+ }
+ 
+ int EeScheduler::createSemaphore(int initCount, int maxCount, uint32_t attr, uint32_t option)
+@@ -1105,7 +1128,7 @@ int EeScheduler::setAlarm(uint16_t ticks,
+     m_alarms.emplace(id, EeAlarm{id, ticks, handler, argument, gp, sp});
+     const uint64_t tickCount = ticks == 0u ? 1u : static_cast<uint64_t>(ticks);
+     scheduleEvent(m_eeCycle + tickCount * kAlarmTickCycles,
+-                  std::chrono::steady_clock::now() + std::chrono::microseconds(tickCount * kAlarmTickMicroseconds),
++                  std::chrono::steady_clock::now() + std::chrono::microseconds(tickCount * kAlarmTickMicroseconds / hostSpeed()),
+                   EeEvent{EeEventType::Alarm, static_cast<uint32_t>(id), 0});
+     return id;
+ }
+@@ -1147,7 +1170,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
+     invocation.sequence = ++m_invocationSequence;
+     owner->invocations.push_back(std::move(invocation));
+     publishSnapshot();
+-    throw EeDispatcherTransfer{};
++    leaveGuest();
+ }
+ 
+ [[noreturn]] void EeScheduler::invokeCurrentSequence(std::vector<GuestInvocation> invocations)
+@@ -1166,7 +1189,7 @@ void EeScheduler::queueInvocation(GuestInvocation invocation)
+         owner->invocations.push_back(std::move(*it));
+     }
+     publishSnapshot();
+-    throw EeDispatcherTransfer{};
++    leaveGuest();
+ }
+ 
+ bool EeScheduler::hasInvocation(GuestInvocationKind kind, uint64_t tag) const
+@@ -1513,6 +1536,9 @@ EeKernelSnapshot EeScheduler::snapshot() const
+ 
+ void EeScheduler::publishSnapshot()
+ {
++    // Debug view only: refreshing it on every switch costs more than the switch.
++    if ((m_snapshotThrottle++ & 127u) != 0u)
++        return;
+     EeKernelSnapshot next{};
+     next.sequence = ++m_snapshotSequence;
+     next.eeCycle = m_eeCycle;
+@@ -1719,7 +1745,7 @@ void EeScheduler::blockCurrent(EeWaitState wait)
+     self->status = self->suspendCount == 0 ? EeThreadStatus::Waiting : EeThreadStatus::WaitingSuspended;
+     m_currentThreadId = 0;
+     publishSnapshot();
+-    throw EeDispatcherTransfer{};
++    leaveGuest();
+ }
+ 
+ void EeScheduler::makeReady(GuestThread &item, int result, bool interruptSafe)
+@@ -1878,6 +1904,10 @@ void EeScheduler::processDueDeadlines()
+         {
+             if (scheduled.event.type == EeEventType::VBlankStart)
+             {
++                while (g_hostPaused.load(std::memory_order_relaxed) && !m_stopRequested.load(std::memory_order_acquire))
++                {
++                    std::this_thread::sleep_for(std::chrono::milliseconds(4));
++                }
+                 // A vblank that fired more than a period late (the GS or EE fell behind real
+                 // time) is re-anchored to now. Chaining from the missed deadline would leave a
+                 // backlog of past deadlines that fire back-to-back once the load drops, running
+diff --git a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+index 401e53e..58434aa 100644
+--- a/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Syscalls/System.cpp
+@@ -6,7 +6,7 @@ namespace ps2_syscalls
+     void GsSetCrt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         int interlaced = getRegU32(ctx, 4); // $a0 - 0=non-interlaced, 1=interlaced
+-        int videoMode = getRegU32(ctx, 5);  // $a1 - 0=NTSC, 1=PAL, 2=VESA, 3=HiVision
++        int videoMode = getRegU32(ctx, 5);  // $a1 - 2=NTSC, 3=PAL
+         int frameMode = getRegU32(ctx, 6);  // $a2 - 0=field, 1=frame
+ 
+         if (runtime)
+@@ -17,6 +17,7 @@ namespace ps2_syscalls
+                 ((static_cast<uint64_t>(frameMode) & 0x1ull) << 1);
+ 
+             gs.smode2 = smode2;
++            g_eeVBlankPeriodUs.store(videoMode == 3 ? 20000u : 16667u);
+ 
+             // Keep CRT1 enabled after the BIOS syscall selects a display mode.
+             if ((gs.pmode & 0x3ull) == 0ull)
+diff --git a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+index f42ccda..6b50d28 100644
+--- a/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_cpu_backend.cpp
+@@ -665,20 +665,6 @@ namespace
+         return GSInternal::clampU8(static_cast<int>(dst) + ((delta * static_cast<int>(factor)) / 255));
+     }
+ 
+-    uint32_t countNonBlackPixels(const std::vector<uint8_t> &pixels, uint32_t width, uint32_t height)
+-    {
+-        uint32_t count = 0u;
+-        for (uint32_t y = 0; y < height; ++y)
+-        {
+-            const uint8_t *row = pixels.data() + y * kHostFrameWidth * 4u;
+-            for (uint32_t x = 0; x < width; ++x)
+-            {
+-                if (row[x * 4u] != 0u || row[x * 4u + 1u] != 0u || row[x * 4u + 2u] != 0u)
+-                    ++count;
+-            }
+-        }
+-        return count;
+-    }
+ }
+ 
+ GSCpuBackend::GSCpuBackend()
+@@ -4288,22 +4274,7 @@ PresentationFrame GSCpuBackend::PresentFromLocalMemory(const GSPresentationReque
+         if (pixels.empty() && !CopyFrameToHostRgba(displayFrame, width, height, pixels, preserveAlpha, true, true, origin.x, origin.y))
+             return false;
+ 
+-        if (!usedPreferred && displayFrame.fbp == 0u && countNonBlackPixels(pixels, width, height) == 0u)
+-        {
+-            for (const GSFrameReg &candidate : request.contextFrames)
+-            {
+-                if (candidate.fbp == selected.fbp && candidate.fbw == selected.fbw && candidate.psm == selected.psm)
+-                    continue;
+-                std::vector<uint8_t> candidatePixels;
+-                if (!CopyFrameToHostRgba(candidate, width, height, candidatePixels, preserveAlpha, true, true, 0u, 0u))
+-                    continue;
+-                if (countNonBlackPixels(candidatePixels, width, height) == 0u)
+-                    continue;
+-                selected = candidate;
+-                pixels.swap(candidatePixels);
+-                break;
+-            }
+-        }
++        // A black frame is shown as black: guessing another buffer here flashed green between scenes.
+         return true;
+     };
+ 
+diff --git a/ps2xRuntime/src/lib/gs/gs_frontend.cpp b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+index 9281d5f..a999bfc 100644
+--- a/ps2xRuntime/src/lib/gs/gs_frontend.cpp
++++ b/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+@@ -1,4 +1,6 @@
+ #include "runtime/gs/gs_frontend.h"
++
++std::unique_ptr<GSRasterBackend> (*g_gsBackendFactory)() = nullptr;
+ #include "runtime/gs/gs_cpu_backend.h"
+ #include "ps2_log.h"
+ #include "runtime/ps2_memory.h"
+@@ -126,6 +128,7 @@ void GS::reset()
+ {
+     std::lock_guard<std::recursive_mutex> lock(m_stateMutex);
+     std::memset(m_ctx, 0, sizeof(m_ctx));
++    m_batchDirty = true;
+     m_prim = {};
+     m_primRegister = {};
+     m_prmodeRegister = {};
+@@ -930,7 +933,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
+         vtx.x = static_cast<float>(x) / 16.0f;
+         vtx.y = static_cast<float>(y) / 16.0f;
+-        vtx.z = static_cast<float>(z);
++        vtx.z = static_cast<double>(z);
+         vtx.r = m_curR;
+         vtx.g = m_curG;
+         vtx.b = m_curB;
+@@ -967,7 +970,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
+         vtx.x = static_cast<float>(x) / 16.0f;
+         vtx.y = static_cast<float>(y) / 16.0f;
+-        vtx.z = static_cast<float>(z);
++        vtx.z = static_cast<double>(z);
+         vtx.r = m_curR;
+         vtx.g = m_curG;
+         vtx.b = m_curB;
+@@ -1032,7 +1035,7 @@ void GS::writeRegisterPacked(uint8_t regDesc, uint64_t lo, uint64_t hi)
+         GSVertex &vtx = m_vtxQueue[m_vtxCount % kMaxVerts];
+         vtx.x = static_cast<float>(lo & 0xFFFF) / 16.0f;
+         vtx.y = static_cast<float>((lo >> 32) & 0xFFFF) / 16.0f;
+-        vtx.z = static_cast<float>(hi & 0xFFFFFFFF);
++        vtx.z = static_cast<double>(hi & 0xFFFFFFFF);
+         vtx.r = m_curR;
+         vtx.g = m_curG;
+         vtx.b = m_curB;
+@@ -1068,6 +1071,10 @@ void GS::writeRegister(uint8_t regAddr, uint64_t value)
+ 
+ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+ {
++    // Everything but the per-vertex registers can change the drawing state.
++    if (regAddr == GS_REG_PRIM || (regAddr > GS_REG_XYZ2 && regAddr != GS_REG_FOG && regAddr != GS_REG_XYZF3 && regAddr != GS_REG_XYZ3))
++        m_batchDirty = true;
++
+     const bool interestingReg =
+         regAddr == GS_REG_PRIM ||
+         regAddr == GS_REG_RGBAQ ||
+@@ -1471,7 +1478,10 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+             uint32_t lo = static_cast<uint32_t>(m_privRegs->siglblid & 0xFFFFFFFF);
+             lo = (lo & ~mask) | (id & mask);
+             m_privRegs->siglblid = (m_privRegs->siglblid & 0xFFFFFFFF00000000ULL) | lo;
+-            m_privRegs->csr.fetch_or(0x1);
++            if (m_privRegs->csr.fetch_or(0x1) & 0x1u)
++                g_gsIrqState.signalBacklog.fetch_add(1);
++            else
++                g_gsIrqState.events.fetch_or(0x1);
+         }
+         break;
+     }
+@@ -1483,7 +1493,10 @@ void GS::writeRegisterUnlocked(uint8_t regAddr, uint64_t value)
+             m_backend->Sync(GSSyncReason::Finish);
+         }
+         if (m_privRegs)
++        {
+             m_privRegs->csr.fetch_or(0x2);
++            g_gsIrqState.events.fetch_or(0x2);
++        }
+         break;
+     }
+     case GS_REG_LABEL:
+@@ -1575,9 +1588,17 @@ void GS::vertexKick(bool drawing)
+ 
+     if (drawing && m_backend)
+     {
+-        GSPrimitiveBatch batch = buildDrawBatch(needed);
+-        updatePreferredDisplaySourceForDraw(batch);
+-        m_backend->Submit(batch);
++        m_batch.vertexCount = static_cast<uint8_t>(needed);
++        for (int i = 0; i < needed; ++i)
++            m_batch.vertices[static_cast<size_t>(i)] = m_vtxQueue[i];
++        const bool stateChanged = m_batchDirty;
++        if (stateChanged)
++        {
++            fillDrawState(m_batch.state);
++            m_batchDirty = false;
++        }
++        updatePreferredDisplaySourceForDraw(m_batch);
++        m_backend->SubmitCached(m_batch, stateChanged);
+         recordDrawDebugEventUnlocked(needed);
+     }
+ 
+@@ -1675,31 +1696,26 @@ void GS::WriteVram(uint32_t psm, uint32_t base, uint32_t bw, uint32_t x, uint32_
+         m_backend->WriteVram(psm, base, bw, x, y, value);
+ }
+ 
+-GSPrimitiveBatch GS::buildDrawBatch(int vertexCount) const
++void GS::fillDrawState(GSDrawState &state) const
+ {
+-    GSPrimitiveBatch batch{};
+-    batch.vertexCount = static_cast<uint8_t>(std::min(vertexCount, 3));
+-    for (int i = 0; i < batch.vertexCount; ++i)
+-        batch.vertices[static_cast<size_t>(i)] = m_vtxQueue[i];
+-    batch.state.context = m_ctx[m_prim.ctxt ? 1 : 0];
+-    batch.state.prim = m_prim;
+-    batch.state.texa = m_texa;
+-    batch.state.texclut = m_texclut;
+-    batch.state.pabe = m_pabe;
+-    batch.state.scanmsk = m_scanmsk;
+-    batch.state.dimx = m_dimx;
+-    batch.state.dthe = m_dthe;
+-    batch.state.colclamp = m_colclamp;
+-    batch.state.fogR = m_fogR;
+-    batch.state.fogG = m_fogG;
+-    batch.state.fogB = m_fogB;
+-    batch.state.textureWidth = static_cast<uint16_t>(1u << std::min<uint32_t>(batch.state.context.tex0.tw, 10u));
+-    batch.state.textureHeight = static_cast<uint16_t>(1u << std::min<uint32_t>(batch.state.context.tex0.th, 10u));
+-    const uint64_t tex1 = batch.state.context.tex1;
++    state.context = m_ctx[m_prim.ctxt ? 1 : 0];
++    state.prim = m_prim;
++    state.texa = m_texa;
++    state.texclut = m_texclut;
++    state.pabe = m_pabe;
++    state.scanmsk = m_scanmsk;
++    state.dimx = m_dimx;
++    state.dthe = m_dthe;
++    state.colclamp = m_colclamp;
++    state.fogR = m_fogR;
++    state.fogG = m_fogG;
++    state.fogB = m_fogB;
++    state.textureWidth = static_cast<uint16_t>(1u << std::min<uint32_t>(state.context.tex0.tw, 10u));
++    state.textureHeight = static_cast<uint16_t>(1u << std::min<uint32_t>(state.context.tex0.th, 10u));
++    const uint64_t tex1 = state.context.tex1;
+     const uint8_t mmag = static_cast<uint8_t>((tex1 >> 5u) & 0x1u);
+     const uint8_t mmin = static_cast<uint8_t>((tex1 >> 6u) & 0x7u);
+-    batch.state.linearFilter = mmag != 0u || mmin == 1u || (mmin & 0x4u) != 0u;
+-    return batch;
++    state.linearFilter = mmag != 0u || mmin == 1u || (mmin & 0x4u) != 0u;
+ }
+ 
+ void GS::updatePreferredDisplaySourceForDraw(const GSPrimitiveBatch &batch)
+diff --git a/ps2xRuntime/src/lib/ps2_memory.cpp b/ps2xRuntime/src/lib/ps2_memory.cpp
+index eeb72bc..99de0d5 100644
+--- a/ps2xRuntime/src/lib/ps2_memory.cpp
++++ b/ps2xRuntime/src/lib/ps2_memory.cpp
+@@ -105,6 +105,15 @@ namespace
+     // so the whole read-modify-write is a single atomic step -- this register is
+     // also touched by the vsync worker (FIELD bit) and the GIF (SIGNAL/FINISH) on
+     // other threads, so a load-then-store here would race with them.
++    inline void releaseGsSignalBacklog(std::atomic<uint64_t> &csr, uint64_t written)
++    {
++        if ((written & 1u) == 0u || g_gsIrqState.signalBacklog.load() == 0u)
++            return;
++        g_gsIrqState.signalBacklog.fetch_sub(1);
++        csr.fetch_or(0x1);
++        g_gsIrqState.events.fetch_or(0x1);
++    }
++
+     inline void writeCsrHalf(std::atomic<uint64_t> &csr, uint32_t off, uint32_t value)
+     {
+         constexpr uint32_t kW1cMask = 0x3u;
+@@ -125,6 +134,8 @@ namespace
+                 desired = (expected & ~mask) | (static_cast<uint64_t>(value) << (off * 8u));
+             }
+         } while (!csr.compare_exchange_weak(expected, desired));
++        if (off == 0u)
++            releaseGsSignalBacklog(csr, value);
+     }
+ 
+     // Same as writeCsrHalf but for a full 64-bit CSR write (bits 0..1 are still
+@@ -139,6 +150,7 @@ namespace
+             desired = (expected & kW1cMask) | (value & ~kW1cMask);
+             desired &= ~(value & kW1cMask);
+         } while (!csr.compare_exchange_weak(expected, desired));
++        releaseGsSignalBacklog(csr, value);
+     }
+ 
+     constexpr std::array<uint32_t, 4> kEeTimerBases = {
+@@ -1264,14 +1276,25 @@ bool PS2Memory::writeIORegister(uint32_t address, uint32_t value)
+                 m_vif1PendingPath2ImageQwc = 0u;
+                 m_vif1PendingPath2DirectHl = false;
+                 m_path3Masked = false;
++                m_vif1Held.clear();
++                m_vif1Stalled = false;
++                if (m_vif1DmaHeld)
++                {
++                    m_vif1DmaHeld = false;
++                    completeDmacChannel(0x10009000u, 1u);
++                }
+                 if (wasPath3Masked)
+                     flushMaskedPath3Packets();
+             }
+             if (value & 0x8u) // STC
+             {
+                 vif1_regs.stat &= ~((1u << 8) | (1u << 9) | (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13));
++                resumeVif1AfterStall();
+             }
+             break;
++        case 0x10003C20u:
++            vif1_regs.err = value & 0x7u;
++            break;
+         case 0x10003C30u:
+             vif1_regs.mark = value & 0xFFFFu;
+             vif1_regs.stat &= ~(1u << 6); // clear MRK flag on CPU write
+@@ -2262,7 +2285,11 @@ void PS2Memory::processPendingTransfers()
+         m_ioRegisters[VIF0_CHANNEL + 0x00] &= ~0x100u;
+         m_ioRegisters[VIF0_CHANNEL + 0x20] = 0;
+     }
+-    if (hadVif1 && m_stalledDrainChannel != VIF1_CHANNEL)
++    if (hadVif1 && m_vif1Stalled)
++    {
++        m_vif1DmaHeld = true;
++    }
++    else if (hadVif1 && m_stalledDrainChannel != VIF1_CHANNEL)
+     {
+         raiseDStatChannel(1u); // VIF1 channel
+         queueCompletedDmacCause(1u);
+@@ -2271,6 +2298,43 @@ void PS2Memory::processPendingTransfers()
+     }
+ }
+ 
++void PS2Memory::resumeVif1AfterStall()
++{
++    if (!m_vif1Stalled)
++        return;
++    m_vif1Stalled = false;
++    std::vector<uint8_t> rest;
++    rest.swap(m_vif1Held);
++    if (!rest.empty())
++        processVIF1Data(rest.data(), static_cast<uint32_t>(rest.size()));
++    if (m_gifArbiter)
++        m_gifArbiter->drain();
++    if (!m_vif1Stalled && m_vif1DmaHeld)
++    {
++        m_vif1DmaHeld = false;
++        m_ioRegisters[0x10009020u] = 0u;
++        completeDmacChannel(0x10009000u, 1u);
++    }
++}
++
++uint32_t PS2Memory::consumePendingIntcCauses()
++{
++    uint32_t causes = 0u;
++    if (g_gsIrqState.events.load(std::memory_order_relaxed) != 0u)
++    {
++        const uint32_t events = g_gsIrqState.events.exchange(0u);
++        const uint32_t masked = static_cast<uint32_t>(gs_regs.imr >> 8u) & 0x3u;
++        if ((events & ~masked) != 0u)
++            causes |= 1u << 0u;
++    }
++    if (m_vif1IrqPending)
++    {
++        m_vif1IrqPending = false;
++        causes |= 1u << 5u;
++    }
++    return causes;
++}
++
+ void PS2Memory::queueCompletedDmacCause(uint32_t cause)
+ {
+     std::lock_guard<std::mutex> lock(m_completedDmacMutex);
+@@ -2728,7 +2792,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address)
+                 return m_ioRegisters[address];
+             }
+             // A drain parked on DMAC stall control is genuinely still running.
+-            if (address == m_stalledDrainChannel)
++            if (address == m_stalledDrainChannel || (address == 0x10009000u && m_vif1DmaHeld))
+                 return m_ioRegisters[address];
+             if ((address & 0xFF) == 0x00)
+             {
+diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
+index 8590f14..0949fdc 100644
+--- a/ps2xRuntime/src/lib/ps2_pad.cpp
++++ b/ps2xRuntime/src/lib/ps2_pad.cpp
+@@ -1,5 +1,7 @@
+ #include "runtime/ps2_pad.h"
+ #include "ps2_host_backend.h"
++#include <algorithm>
++#include <cmath>
+ #include <cstring>
+ 
+ namespace
+@@ -7,25 +9,15 @@ namespace
+     constexpr uint8_t kPadAnalogMarker = 0x73;
+     constexpr uint8_t kPadStickCenter = 0x80;
+ 
+-    constexpr uint16_t PAD_LEFT = 0x0080u;
+-    constexpr uint16_t PAD_DOWN = 0x0040u;
+-    constexpr uint16_t PAD_RIGHT = 0x0020u;
+-    constexpr uint16_t PAD_UP = 0x0010u;
+-    constexpr uint16_t PAD_START = 0x0008u;
+-    constexpr uint16_t PAD_R3 = 0x0004u;
+-    constexpr uint16_t PAD_L3 = 0x0002u;
+-    constexpr uint16_t PAD_SELECT = 0x0001u;
+-    constexpr uint16_t PAD_SQUARE = 0x8000u;
+-    constexpr uint16_t PAD_CROSS = 0x4000u;
+-    constexpr uint16_t PAD_CIRCLE = 0x2000u;
+-    constexpr uint16_t PAD_TRIANGLE = 0x1000u;
+-    constexpr uint16_t PAD_R1 = 0x0800u;
+-    constexpr uint16_t PAD_L1 = 0x0400u;
+-    constexpr uint16_t PAD_R2 = 0x0200u;
+-    constexpr uint16_t PAD_L2 = 0x0100u;
++    // The PS2 bits of the first 16 actions of HostPadMap.
++    constexpr uint16_t kPadBits[16] = {0x0010, 0x0040, 0x0080, 0x0020, 0x4000, 0x2000, 0x8000, 0x1000,
++                                       0x0400, 0x0800, 0x0100, 0x0200, 0x0008, 0x0001, 0x0002, 0x0004};
+ }
+ 
+-bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t size)
++HostPadMap g_hostPadMap;
++const HostPadMap g_defaultHostPadMap;
++
++bool PSPadBackend::readState(int port, int /*slot*/, uint8_t *data, size_t size)
+ {
+     if (!data || size < 32)
+         return false;
+@@ -33,93 +25,64 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+     std::memset(data, 0, 32);
+     data[0] = 0x01;
+     data[1] = kPadAnalogMarker;
+-    data[2] = 0xFF;
+-    data[3] = 0xFF;
++    data[2] = data[3] = 0xFF;
+     data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
++    if (port != 0)
++        return true; // one player: nothing is pressed on the second port
+ 
+-    uint16_t btns = 0xFFFFu;
+-    constexpr int kGamepad = 0;
+-    const bool useGamepad = IsGamepadAvailable(kGamepad);
+-    auto clearBit = [&btns](uint16_t mask)
+-    { btns &= ~mask; };
++    HostPadMap &map = g_hostPadMap;
++    if (!map.enabled.load(std::memory_order_relaxed))
++        return true;
+ 
+-    if (useGamepad)
++    int gamepad = -1;
++    for (int i = 0; i < 4 && gamepad < 0; ++i)
++        if (IsGamepadAvailable(i))
++            gamepad = i;
++    const auto keyDown = [&](int action)
+     {
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
+-            clearBit(PAD_UP);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_DOWN))
+-            clearBit(PAD_DOWN);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_LEFT))
+-            clearBit(PAD_LEFT);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_RIGHT))
+-            clearBit(PAD_RIGHT);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_DOWN))
+-            clearBit(PAD_CROSS);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT))
+-            clearBit(PAD_CIRCLE);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_LEFT))
+-            clearBit(PAD_SQUARE);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_UP))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_TRIGGER_1))
+-            clearBit(PAD_L1);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_TRIGGER_1))
+-            clearBit(PAD_R1);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_TRIGGER_2))
+-            clearBit(PAD_L2);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_TRIGGER_2))
+-            clearBit(PAD_R2);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT))
+-            clearBit(PAD_START);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_MIDDLE_LEFT))
+-            clearBit(PAD_SELECT);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_THUMB))
+-            clearBit(PAD_L3);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_THUMB))
+-            clearBit(PAD_R3);
++        for (const auto &slot : map.keys[action])
++            if (const int key = slot.load(std::memory_order_relaxed); key && IsKeyDown(key))
++                return true;
++        return false;
++    };
+ 
+-        float lx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_X);
+-        float ly = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_Y);
+-        float rx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_X);
+-        float ry = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_Y);
+-        data[6] = static_cast<uint8_t>(128 + lx * 127);
+-        data[7] = static_cast<uint8_t>(128 + ly * 127);
+-        data[4] = static_cast<uint8_t>(128 + rx * 127);
+-        data[5] = static_cast<uint8_t>(128 + ry * 127);
+-    }
+-    else
++    // Keyboard and controller work at the same time.
++    uint16_t btns = 0xFFFFu;
++    for (int i = 0; i < 16; ++i)
+     {
+-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+-            clearBit(PAD_UP);
+-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
+-            clearBit(PAD_DOWN);
+-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
+-            clearBit(PAD_LEFT);
+-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
+-            clearBit(PAD_RIGHT);
+-        if (IsKeyDown(KEY_X) || IsKeyDown(KEY_SPACE))
+-            clearBit(PAD_CROSS);
+-        if (IsKeyDown(KEY_C) || IsKeyDown(KEY_ESCAPE))
+-            clearBit(PAD_CIRCLE);
+-        if (IsKeyDown(KEY_Z) || IsKeyDown(KEY_KP_0))
+-            clearBit(PAD_SQUARE);
+-        if (IsKeyDown(KEY_V) || IsKeyDown(KEY_KP_1))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsKeyDown(KEY_Q))
+-            clearBit(PAD_L1);
+-        if (IsKeyDown(KEY_E))
+-            clearBit(PAD_R1);
+-        if (IsKeyDown(KEY_LEFT_SHIFT))
+-            clearBit(PAD_L2);
+-        if (IsKeyDown(KEY_RIGHT_SHIFT))
+-            clearBit(PAD_R2);
+-        if (IsKeyDown(KEY_ENTER))
+-            clearBit(PAD_START);
+-        if (IsKeyDown(KEY_TAB))
+-            clearBit(PAD_SELECT);
++        const int button = map.buttons[i].load(std::memory_order_relaxed);
++        if (keyDown(i) || (gamepad >= 0 && button && IsGamepadButtonDown(gamepad, button)))
++            btns &= ~kPadBits[i];
+     }
+-
+     data[2] = static_cast<uint8_t>(btns & 0xFF);
+     data[3] = static_cast<uint8_t>(btns >> 8);
++
++    float axes[4] = {}; // right x, right y, left x, left y
++    for (int stick = 0; stick < 2; ++stick)
++    {
++        float &x = axes[stick ? 0 : 2], &y = axes[stick ? 1 : 3];
++        if (gamepad >= 0)
++        {
++            x = GetGamepadAxisMovement(gamepad, stick ? GAMEPAD_AXIS_RIGHT_X : GAMEPAD_AXIS_LEFT_X);
++            y = GetGamepadAxisMovement(gamepad, stick ? GAMEPAD_AXIS_RIGHT_Y : GAMEPAD_AXIS_LEFT_Y);
++            const float zone = map.deadZone.load(std::memory_order_relaxed), length = std::sqrt(x * x + y * y);
++            const float gain = length > zone ? std::min(1.0f, (length - zone) / (1.0f - zone)) / length : 0.0f;
++            if (zone > 0.0f)
++            {
++                x *= gain;
++                y *= gain;
++            }
++        }
++        const int first = 16 + stick * 4; // up, down, left, right
++        const float kx = float(keyDown(first + 3)) - float(keyDown(first + 2)), ky = float(keyDown(first + 1)) - float(keyDown(first));
++        if (kx != 0.0f || ky != 0.0f)
++        {
++            const float length = kx != 0.0f && ky != 0.0f ? 0.75f : 1.0f;
++            x = kx * length;
++            y = ky * length;
++        }
++    }
++    for (int i = 0; i < 4; ++i)
++        data[4 + i] = static_cast<uint8_t>(128 + std::clamp(axes[i], -1.0f, 1.0f) * 127);
+     return true;
+ }
+diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
+index e60e0ba..656fbb0 100644
+--- a/ps2xRuntime/src/lib/ps2_runtime.cpp
++++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
+@@ -41,6 +41,9 @@ namespace ps2_stubs
+ #define EM_MIPS 8            // MIPS architecture
+ #define PT_LOAD 1            // Loadable segment
+ 
++NativeIopRpc g_nativeIopRpc = nullptr;
++void (*g_hostPresenter)() = nullptr;
++std::atomic<bool> g_hostPaused{false};
+ static constexpr int FB_WIDTH = 640;
+ static constexpr int FB_HEIGHT = 512;
+ static constexpr int DEFAULT_DISPLAY_HEIGHT = 448;
+@@ -50,8 +53,8 @@ static constexpr uint32_t DEFAULT_FB_ADDR = (PS2_RAM_SIZE - DEFAULT_FB_SIZE - 0x
+ static constexpr int HOST_WINDOW_WIDTH = 960;
+ static constexpr int HOST_WINDOW_HEIGHT = 544;
+ #else
+-static constexpr int HOST_WINDOW_WIDTH = FB_WIDTH;
+-static constexpr int HOST_WINDOW_HEIGHT = DEFAULT_DISPLAY_HEIGHT;
++static constexpr int HOST_WINDOW_WIDTH = 960; // a television picture is 4:3, whatever the pixel count
++static constexpr int HOST_WINDOW_HEIGHT = 720;
+ #endif
+ struct ElfHeader
+ {
+@@ -466,7 +469,7 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+                                                    &sourceFbp,
+                                                    &usedPreferredDisplaySource))
+     {
+-        Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, MAGENTA);
++        Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, BLACK);
+         UpdateTexture(tex, blank.data);
+         UnloadImage(blank);
+         outWidth = FB_WIDTH;
+@@ -651,6 +654,15 @@ ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModule(std::string_view path, con
+ 
+ ps2x::iop::ModuleLoadResult PS2Runtime::loadIopModuleBuffer(uint32_t guestAddress, const void *arguments, uint32_t argumentSize)
+ {
++    if (g_nativeIopRpc)
++    {
++        // The port replaces every service these modules offer, so they only need an identity.
++        static int32_t nextId = 0;
++        ps2x::iop::ModuleLoadResult result{};
++        result.handled = true;
++        result.moduleId = ++nextId;
++        return result;
++    }
+     auto scope = m_iopHost->enterCall(nullptr, m_memory.getRDRAM());
+     return m_iopSubsystem->loadModuleBuffer(guestAddress, arguments, argumentSize);
+ }
+@@ -673,6 +685,7 @@ int32_t PS2Runtime::findIopModuleByAddress(uint32_t iopAddress) const noexcept
+ 
+ bool PS2Runtime::canBindIopRpc(uint32_t sid) const noexcept
+ {
++    if (g_nativeIopRpc) return true;
+     return m_iopSubsystem->canBindRpc(sid);
+ }
+ 
+@@ -680,6 +693,14 @@ ps2x::iop::RpcResult PS2Runtime::handleIopRpc(uint8_t *rdram, R5900Context *ctx,
+ {
+     auto scope = m_iopHost->enterCall(ctx, rdram);
+     request.callToken = scope.token();
++    if (g_nativeIopRpc && g_nativeIopRpc(rdram, request.sid, request.function, request.send.address, request.receive.address, request.receive.size))
++    {
++        ps2x::iop::RpcResult result{};
++        result.handled = result.signalNowaitCompletion = result.signalCompletion = true;
++        result.resultAddress = request.receive.address;
++        result.serverDispatchPolicy = ps2x::iop::ServerDispatchPolicy::Suppress;
++        return result;
++    }
+     return m_iopSubsystem->handleRpc(request);
+ }
+ 
+@@ -691,6 +712,7 @@ void PS2Runtime::notifyIopSifTransfer(uint8_t *rdram, const ps2x::iop::SifTransf
+ 
+ void PS2Runtime::advanceIopEeCycles(uint64_t eeCycles) noexcept
+ {
++    if (g_nativeIopRpc) return;
+     m_iopSubsystem->runEeCycles(eeCycles);
+ }
+ 
+@@ -815,12 +837,15 @@ bool PS2Runtime::initialize(const char *title)
+ #if defined(PLATFORM_VITA)
+         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
+ #else
+-        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
++        SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI | (std::getenv("AVATAR_HIDDEN") ? FLAG_WINDOW_HIDDEN : 0)); // hidden: automated tests
+         InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
+-        InitAudioDevice();
++        SetWindowMinSize(480, 360);
++        SetExitKey(KEY_NULL); // Escape belongs to the game; Cmd+Q or the close button quit
++        if (!g_nativeIopRpc) // the port plays its sound itself
++            InitAudioDevice();
+         m_audioBackend.setAudioReady(IsAudioDeviceReady());
+ #endif
+-        SetTargetFPS(60);
++        SetTargetFPS(120); // the game makes 50 pictures a second; look often, so none is shown late
+         if (m_debugUiInitCallback)
+         {
+             m_debugUiInitCallback(*this, m_debugUiUserData);
+@@ -1492,7 +1517,8 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+         return false;
+     }
+ 
+-    if (ctx->pc == entryPc)
++    // Native replacements may leave pc untouched, which means "returned".
++    if (ctx->pc == entryPc && !(m_eeScheduler && m_eeScheduler->unwinding()))
+     {
+         ctx->pc = fallthroughPc;
+     }
+@@ -1558,7 +1584,12 @@ void PS2Runtime::handleSyscall(uint8_t *rdram, R5900Context *ctx, uint32_t encod
+                                    ? encodedSyscallId
+                                    : getRegU32(ctx, 3); // $v1 / $3 is the EE kernel syscall number
+ 
+-    if (ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this))
++    // ChangeThreadPriority, RotateThreadReadyQueue, SleepThread, WakeupThread, SignalSema, WaitSema
++    t_eeFastTransfer.allowed = syscallId == 0x29u || syscallId == 0x2Bu || syscallId == 0x32u ||
++                               syscallId == 0x33u || syscallId == 0x42u || syscallId == 0x44u;
++    const bool handled = ps2_syscalls::dispatchNumericSyscall(syscallId, rdram, ctx, this);
++    t_eeFastTransfer.allowed = false;
++    if (handled)
+     {
+         return;
+     }
+@@ -1572,12 +1603,24 @@ void PS2Runtime::handleBreak(uint8_t *rdram, R5900Context *ctx)
+     raiseCop0Exception(ctx, EXCEPTION_BREAKPOINT);
+ }
+ 
++uint32_t PS2Runtime::cop0Count() const
++{
++    return m_eeScheduler ? static_cast<uint32_t>(m_eeScheduler->eeCycle()) : 0u;
++}
++
+ void PS2Runtime::drainCompletedDmacHandlers(uint8_t *rdram)
+ {
+     for (uint32_t cause : m_memory.consumeCompletedDmacCauses())
+     {
+         ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
+     }
++    if (const uint32_t intc = m_memory.consumePendingIntcCauses())
++    {
++        if (intc & (1u << 0u))
++            eeScheduler().dispatchIrq(false, 0u);
++        if (intc & (1u << 5u))
++            eeScheduler().dispatchIrq(false, 5u);
++    }
+ }
+ 
+ void PS2Runtime::handleTrap(uint8_t *rdram, R5900Context *ctx)
+@@ -2230,6 +2273,7 @@ void PS2Runtime::Store64(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr, uint
+     try
+     {
+         m_memory.write64(vaddr, value);
++        drainCompletedDmacHandlers(rdram);
+     }
+     catch (const std::exception &)
+     {
+@@ -2467,6 +2511,7 @@ void PS2Runtime::run()
+     Image blank = GenImageColor(FB_WIDTH, FB_HEIGHT, BLANK);
+     Texture2D frameTex = LoadTextureFromImage(blank);
+     UnloadImage(blank);
++    SetTextureFilter(frameTex, TEXTURE_FILTER_BILINEAR);
+ 
+     std::atomic<bool> gameThreadFinished{false};
+ 
+@@ -2474,7 +2519,13 @@ void PS2Runtime::run()
+     // drawing on the game thread.
+     {
+         const char *asyncSetting = std::getenv("PS2X_GS_ASYNC");
+-        if (!asyncSetting || asyncSetting[0] != '0')
++        if (g_gsBackendFactory)
++        {
++            auto backend = g_gsBackendFactory();
++            backend->SetDisplayRegisters(&m_memory.gs());
++            m_gs.setRasterBackend(std::move(backend));
++        }
++        else if (!asyncSetting || asyncSetting[0] != '0')
+         {
+             auto backend = std::make_unique<GSCpuBackend>();
+             backend->SetAsync(true);
+@@ -2539,6 +2590,18 @@ void PS2Runtime::run()
+ 
+             }
+         });
++        if (g_hostPresenter)
++        {
++            g_hostPresenter();
++            BeginDrawing(); // raylib still reads the keyboard and controllers and keeps the loop's pace
++            EndDrawing();
++            if (WindowShouldClose())
++            {
++                requestStop();
++                break;
++            }
++            continue;
++        }
+         uint32_t presentWidth = FB_WIDTH;
+         uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
+         UploadFrame(frameTex, this, presentWidth, presentHeight);
+@@ -2549,9 +2612,8 @@ void PS2Runtime::run()
+         const float srcHeight = static_cast<float>(std::max<uint32_t>(1u, presentHeight));
+         const float screenWidth = static_cast<float>(GetScreenWidth());
+         const float screenHeight = static_cast<float>(GetScreenHeight());
+-        const float scale = std::min(screenWidth / srcWidth, screenHeight / srcHeight);
+-        const float dstWidth = srcWidth * scale;
+-        const float dstHeight = srcHeight * scale;
++        const float dstWidth = std::min(screenWidth, screenHeight * 4.0f / 3.0f);
++        const float dstHeight = dstWidth * 3.0f / 4.0f;
+         const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
+         const Rectangle dstRect{
+             (screenWidth - dstWidth) * 0.5f,
+diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+index a3280a8..55c8451 100644
+--- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
++++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
+@@ -1,6 +1,7 @@
+ // Based on Blackline Interactive implementation
+ #include "runtime/ps2_memory.h"
+ #include <algorithm>
++#include <cstdio>
+ #include <cstring>
+ 
+ enum VIFCmd : uint8_t
+@@ -304,9 +305,16 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+     if (sizeBytes == 0u)
+         return;
+ 
++    if (m_vif1Stalled)
++    {
++        m_vif1Held.insert(m_vif1Held.end(), data, data + sizeBytes);
++        return;
++    }
++
+     uint32_t pos = 0;
++    bool stallAfterCode = false;
+ 
+-    while (pos + 4 <= sizeBytes)
++    while (pos + 4 <= sizeBytes && !stallAfterCode)
+     {
+         if (m_vif1PendingPath2ImageQwc != 0u)
+         {
+@@ -346,9 +354,17 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+ 
+         // Track most-recent command for VIFn_CODE emulation.
+         vif1_regs.code = cmd;
++        m_vif1History[m_vif1HistoryPos++ & 31u] = cmd;
+         vif1_regs.num = num;
+         if (irq)
++        {
+             vif1_regs.stat |= (1u << 11); // INT
++            if ((vif1_regs.err & 0x1u) == 0u) // ERR.MII masks the i bit
++            {
++                m_vif1IrqPending = true;
++                stallAfterCode = opcode != VIF_MARK;
++            }
++        }
+ 
+         if (opcode == VIF_NOP)
+         {
+@@ -548,10 +564,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             // STCYCL controls write cycles for UNPACK.
+             uint32_t cl = vif1_regs.cycle & 0xFFu;
+             uint32_t wl = (vif1_regs.cycle >> 8) & 0xFFu;
+-            if (cl == 0u)
+-                cl = 1u;
++            // CL = 0 is a pure fill write (no source data); WL = 0 means 256.
+             if (wl == 0u)
+-                wl = 1u;
++                wl = 256u;
+ 
+             uint32_t sourceVectorCount = writeVectorCount;
+             if (cl < wl)
+@@ -572,7 +587,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+ 
+             const bool zeroExtend = (imm & 0x4000u) != 0u;
+ 
+-            if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
++            if (m_vu1Data && pos + totalBytes <= sizeBytes)
+             {
+                 const uint8_t *srcBase = data + pos;
+                 uint32_t srcIndex = 0u;
+@@ -700,16 +715,37 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+                         // V4-5: packed color-like format in a single 16-bit value.
+                         uint16_t packed = 0;
+                         std::memcpy(&packed, srcVec, sizeof(packed));
+-                        decompressed[0] = packed & 0x1Fu;
+-                        decompressed[1] = (packed >> 5) & 0x1Fu;
+-                        decompressed[2] = (packed >> 10) & 0x1Fu;
+-                        decompressed[3] = (packed >> 15) & 0x01u;
++                        decompressed[0] = (packed & 0x1Fu) << 3;
++                        decompressed[1] = ((packed >> 5) & 0x1Fu) << 3;
++                        decompressed[2] = ((packed >> 10) & 0x1Fu) << 3;
++                        decompressed[3] = ((packed >> 15) & 0x01u) << 7;
+                     }
+                     else
+                     {
+                         handledFormat = false;
+                     }
+ 
++                    // V2 repeats x/y in z/w; V3 fills w from the following source element.
++                    if (handledFormat && vl != 3u && components == 2)
++                    {
++                        decompressed[2] = decompressed[0];
++                        decompressed[3] = decompressed[1];
++                    }
++                    else if (handledFormat && vl != 3u && components == 3 && srcVec + bytesPerVector + 4u <= data + sizeBytes)
++                    {
++                        const uint8_t *next = srcVec + bytesPerVector;
++                        if (vl == 0u)
++                            std::memcpy(&decompressed[3], next, 4u);
++                        else if (vl == 1u)
++                        {
++                            uint16_t raw = 0;
++                            std::memcpy(&raw, next, sizeof(raw));
++                            decompressed[3] = extend16(raw);
++                        }
++                        else
++                            decompressed[3] = extend8(next[0]);
++                    }
++
+                     // Unknown compressed format fallback: preserve legacy raw-copy behavior.
+                     if (!handledFormat && decoded && !maskEnable && (vif1_regs.mode == 0u || vif1_regs.mode == 3u))
+                     {
+@@ -780,4 +816,26 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+             continue;
+         }
+     }
++
++    if (stallAfterCode)
++    {
++        vif1_regs.stat |= (1u << 10); // VIS
++        m_vif1Stalled = true;
++        if (pos < sizeBytes)
++            m_vif1Held.assign(data + pos, data + sizeBytes);
++    }
++}
++
++std::string PS2Memory::vif1DebugState() const
++{
++    char text[96];
++    std::snprintf(text, sizeof(text), "stalled=%d dmaHeld=%d held=%zu pendingImage=%u path3masked=%d codes:", m_vif1Stalled, m_vif1DmaHeld,
++                  m_vif1Held.size(), m_vif1PendingPath2ImageQwc, m_path3Masked);
++    std::string out = text;
++    for (uint32_t i = 0; i < 32u; ++i)
++    {
++        std::snprintf(text, sizeof(text), " %08x", m_vif1History[(m_vif1HistoryPos + i) & 31u]);
++        out += text;
++    }
++    return out;
+ }
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+index 67d8544..f445f26 100644
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
+@@ -919,7 +919,9 @@ void VU1Interpreter::finishXgkick()
+     if (!m_xgkick.active)
+         return;
+ 
+-    if (m_activeMemory)
++    if (m_kickCapture)
++        m_kickCapture->insert(m_kickCapture->end(), m_xgkick.packet.data(), m_xgkick.packet.data() + m_xgkick.totalBytes);
++    else if (m_activeMemory)
+         m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
+     else if (m_activeGs)
+         m_activeGs->processGIFPacket(m_xgkick.packet.data(), m_xgkick.totalBytes);
+@@ -1607,7 +1609,10 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+     m_state.vf[0][1] = 0.0f;
+     m_state.vf[0][2] = 0.0f;
+     m_state.vf[0][3] = 1.0f;
+-    run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
++    const auto interpret = [&] { run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles); };
++    if (g_vuHook && g_vuHook(*this, m_unit == Unit::VU1, vuCode, codeSize, vuData, dataSize, gs, memory, interpret))
++        return;
++    interpret();
+ }
+ 
+ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
+@@ -1619,7 +1624,10 @@ void VU1Interpreter::resume(uint8_t *vuCode, uint32_t codeSize,
+     m_state.itop = itop;
+     m_state.stoppedByD = false;
+     m_state.stoppedByT = false;
+-    run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles);
++    const auto interpret = [&] { run(vuCode, codeSize, vuData, dataSize, gs, memory, maxCycles); };
++    if (g_vuHook && g_vuHook(*this, m_unit == Unit::VU1, vuCode, codeSize, vuData, dataSize, gs, memory, interpret))
++        return;
++    interpret();
+ }
+ 
+ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_upper.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_upper.cpp
+index 6974254..6964ec0 100644
+--- a/ps2xRuntime/src/lib/vu/ps2_vu1_upper.cpp
++++ b/ps2xRuntime/src/lib/vu/ps2_vu1_upper.cpp
+@@ -16,6 +16,16 @@ namespace
+             return std::numeric_limits<int32_t>::min();
+         return static_cast<int32_t>(scaled);
+     }
++
++    // MAX/MINI compare raw sign-magnitude patterns; integers and denormals pass through unchanged.
++    float vuMinMax(float a, float b, bool max)
++    {
++        int32_t x, y;
++        std::memcpy(&x, &a, 4);
++        std::memcpy(&y, &b, 4);
++        const bool greater = (x < 0 && y < 0) ? x < y : x > y;
++        return greater == max ? a : b;
++    }
+ }
+ 
+ // ============================================================================
+@@ -101,7 +111,7 @@ void VU1Interpreter::execUpper(uint32_t instr)
+     {
+         float bc = broadcast(vt, op & 3);
+         for (int c = 0; c < 4; c++)
+-            result[c] = (vs[c] > bc) ? vs[c] : bc;
++            result[c] = vuMinMax(m_state.vf[fs][c], m_state.vf[ft][op & 3], true);
+         applyDest(vd, result, dest);
+         return;
+     }
+@@ -112,7 +122,7 @@ void VU1Interpreter::execUpper(uint32_t instr)
+     {
+         float bc = broadcast(vt, op & 3);
+         for (int c = 0; c < 4; c++)
+-            result[c] = (vs[c] < bc) ? vs[c] : bc;
++            result[c] = vuMinMax(m_state.vf[fs][c], m_state.vf[ft][op & 3], false);
+         applyDest(vd, result, dest);
+         return;
+     }
+@@ -134,7 +144,7 @@ void VU1Interpreter::execUpper(uint32_t instr)
+         return;
+     case 0x1D: // MAXi
+         for (int c = 0; c < 4; c++)
+-            result[c] = (vs[c] > i) ? vs[c] : i;
++            result[c] = vuMinMax(m_state.vf[fs][c], m_state.i, true);
+         applyDest(vd, result, dest);
+         return;
+     case 0x1E: // MULi
+@@ -144,7 +154,7 @@ void VU1Interpreter::execUpper(uint32_t instr)
+         return;
+     case 0x1F: // MINIi
+         for (int c = 0; c < 4; c++)
+-            result[c] = (vs[c] < i) ? vs[c] : i;
++            result[c] = vuMinMax(m_state.vf[fs][c], m_state.i, false);
+         applyDest(vd, result, dest);
+         return;
+     case 0x20: // ADDq
+@@ -204,7 +214,7 @@ void VU1Interpreter::execUpper(uint32_t instr)
+         return;
+     case 0x2B: // MAX
+         for (int c = 0; c < 4; c++)
+-            result[c] = (vs[c] > vt[c]) ? vs[c] : vt[c];
++            result[c] = vuMinMax(m_state.vf[fs][c], m_state.vf[ft][c], true);
+         applyDest(vd, result, dest);
+         return;
+     case 0x2C: // SUB
+@@ -226,7 +236,7 @@ void VU1Interpreter::execUpper(uint32_t instr)
+         return;
+     case 0x2F: // MINI
+         for (int c = 0; c < 4; c++)
+-            result[c] = (vs[c] < vt[c]) ? vs[c] : vt[c];
++            result[c] = vuMinMax(m_state.vf[fs][c], m_state.vf[ft][c], false);
+         applyDest(vd, result, dest);
+         return;
+ 

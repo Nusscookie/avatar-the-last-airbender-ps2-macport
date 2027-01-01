@@ -1,0 +1,21 @@
+# The game itself and everything made from it: never publish these.
+/gamedata/
+/generated/
+/generated_vu/
+/*.app/
+/build/
+*.iso
+*.bin
+*.cue
+*.pak
+*.bik
+*.ELF
+SLES_*
+mc0/
+mc1/
+
+# Downloaded by tools/get_deps.sh
+/third_party/
+
+.DS_Store
+__pycache__/
